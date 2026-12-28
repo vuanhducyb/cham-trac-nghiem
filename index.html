@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
+<meta name="ctn-ver" content="v_007">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -160,6 +161,25 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .recent button:first-child{border-top:0}
 .recent .nm{flex:1;overflow-wrap:anywhere}
 .recent .sc{font-weight:700}
+.check{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.4;cursor:pointer}
+.check input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--accent)}
+.pend button{align-items:center}
+.pend .strip{width:120px;height:auto;flex:none;border-radius:6px;border:1px solid var(--line);background:#fff}
+.pend .nm b{display:block;font-weight:600}
+.pend .nm small{display:block;font-size:12px;color:var(--warn)}
+.failrow{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line);font-size:13px;color:var(--bad)}
+.failrow:first-child{border-top:0}
+.failrow img{width:56px;height:56px;object-fit:cover;border-radius:6px;flex:none}
+.failrow .btn{min-height:36px;padding:4px 12px;flex:none}
+#live{position:fixed;inset:0;z-index:30;background:#000;color:#fff}
+#live video,#live canvas{position:absolute;inset:0;width:100%;height:100%}
+#live video{object-fit:contain}
+.livetop{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 14px 10px;background:rgba(0,0,0,.55);font-size:14px}
+.livebot{position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column;gap:6px;align-items:center;text-align:center;padding:10px 14px calc(12px + env(safe-area-inset-bottom));background:rgba(0,0,0,.62)}
+#live .btn{background:#fff;color:#0f172a;border-color:#fff;min-width:96px}
+#liveMsg{font-size:17px;font-weight:600}
+.livelast{font-size:14px;min-height:20px;color:#fcd34d}
+.livelast.ok{color:#86efac}
 .busy{display:flex;align-items:center;gap:10px;padding:14px;border-radius:14px;background:var(--soft)}
 .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:sp 0.8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -168,13 +188,17 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
   <div class="alert" id="scanNeed" hidden>Hãy hoàn tất 3 bước đầu ở thẻ Thiết lập trước khi chấm.</div>
   <div class="prog"><b class="num" id="progTxt">0/0</b><div class="bar"><i id="progBar"></i></div><span class="muted">đã chấm</span></div>
   <p class="note" id="sendNote" hidden></p>
-  <button class="btn primary big" id="btnCam">Chụp phiếu</button>
+  <button class="btn primary big" id="btnLive" hidden>Quét liên tục bằng camera</button>
+  <button class="btn big" id="btnCam">Chụp từng phiếu</button>
   <div class="two"><button class="btn" id="btnPick">Chọn ảnh có sẵn</button><button class="btn" id="btnTips">Cách chụp cho rõ</button></div>
   <input class="vh" type="file" id="fCam" accept="image/*" capture="environment">
   <input class="vh" type="file" id="fPick" accept="image/*" multiple>
   <div class="alert" id="tips" hidden>Đặt phiếu phẳng trên mặt bàn, đủ sáng, không để bóng tay đè lên. Chụp thẳng từ trên xuống, lấy trọn tờ giấy, thấy rõ đủ các ô vuông đen ở bốn góc. Phiếu nằm dọc hay ngang đều được.</div>
+  <label class="check"><input type="checkbox" id="chkCont" checked><span>Chấm liên tục: phiếu rõ ràng tự lưu, phiếu cần xem lại xếp vào danh sách bên dưới</span></label>
   <div class="busy" id="busy" hidden><span class="spin"></span><span id="busyTxt">Đang đọc phiếu…</span></div>
   <div class="alert bad" id="scanErr" hidden></div>
+  <h2 id="pendH" hidden>Cần xem lại</h2>
+  <div class="recent pend" id="pend" hidden></div>
   <h2 id="recentH" hidden>Vừa chấm</h2>
   <div class="recent" id="recent" hidden></div>
 </section>
@@ -260,6 +284,12 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 .toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:500;z-index:80;max-width:88%;text-align:center}
 .toast[hidden]{display:none}
 </style>
+<div id="live" hidden role="dialog" aria-modal="true" aria-label="Quét liên tục bằng camera">
+  <video id="liveVideo" playsinline muted autoplay></video>
+  <canvas id="liveOv"></canvas>
+  <div class="livetop"><b class="num" id="liveCount"></b><button class="btn" id="liveClose">Xong</button></div>
+  <div class="livebot"><div id="liveMsg" role="status"></div><div class="livelast" id="liveLast"></div><button class="btn" id="liveShot">Chụp ngay</button></div>
+</div>
 <div class="panel" id="review" hidden role="dialog" aria-modal="true" aria-labelledby="rvTitle">
   <div class="head"><h2 id="rvTitle">Kết quả đọc phiếu</h2><button class="btn" id="rvClose">Đóng</button></div>
   <div class="body"><div class="wrap">
@@ -285,11 +315,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=65467b96"></script>
-<script src="peerjs.min.js?v=65467b96"></script>
-<script src="qrcode.js?v=65467b96"></script>
-<script src="omr.js?v=65467b96"></script>
-<script src="xls.js?v=65467b96"></script>
-<script src="app.js?v=65467b96"></script>
+<script src="xlsx.full.min.js?v=12964a7c"></script>
+<script src="peerjs.min.js?v=12964a7c"></script>
+<script src="qrcode.js?v=12964a7c"></script>
+<script src="omr.js?v=12964a7c"></script>
+<script src="xls.js?v=12964a7c"></script>
+<script src="app.js?v=12964a7c"></script>
 </body>
 </html>

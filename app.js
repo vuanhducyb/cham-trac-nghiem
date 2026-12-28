@@ -4,6 +4,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var LS = 'ctn.state.v1', T = OMR.TPL;
   var state, imgs = {}, cur = null, queue = [], busy = false, idb = null, lastSaved = [];
+  var naming = 0, fails = [], pimg = {}, seq = 0;      // naming: số phiếu đang chờ AI đọc tên; fails: ảnh không đọc được; pimg: ảnh của phiếu chờ xem lại
   var dlPromise = (window.claude && window.claude.use) ? window.claude.use('downloads') : null;
   var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   // ghép hai máy: chỉ có ở bản chạy độc lập, khi trang đã nạp thư viện PeerJS và thư viện vẽ mã QR
@@ -13,6 +14,7 @@
   // tự nhận tên bằng AI: chỉ ở bản chạy độc lập (trang trong Claude không gọi được máy chủ ngoài)
   var AI_OK = !window.claude && !!window.fetch;
   var VER = (/[?&]v=([0-9a-f]+)/.exec((document.currentScript && document.currentScript.src) || '') || [])[1] || '', bootAt = Date.now();
+  var VERNAME = (function () { var m = document.querySelector('meta[name="ctn-ver"]'); return m ? m.getAttribute('content') || '' : ''; })();
   var AI_API = 'https://generativelanguage.googleapis.com/v1beta', AI_MODEL = 'gemini-3.8-flash', aiFails = 0, aiPauseUntil = 0;
   var DL_OK = 'gif png jpg jpeg webp mp4 webm txt json md docx pptx epub csv ttf html svg pdf xlsx zip'.split(' ');
 
@@ -128,7 +130,7 @@
       function apply() {
         state.cls = { fileName: file.name, b64: toB64(u8), lop: gb.lop, isXls: gb.isXls, columns: gb.columns,
           students: gb.students.map(function (s) { return { r: s.r, stt: s.stt, name: s.name }; }) };
-        state.col = null; state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); });
+        state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); });
         persist(); renderAll();
         if (!gb.isXls) toast('File này không phải .xls 97-2003: khi lưu sẽ mất định dạng. Nên dùng file .xls tải từ vnEdu.', 6000);
       }
@@ -156,22 +158,26 @@
   }
   function readSheet(file) {
     return decode(file).then(function (im) {
-      var w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height, sc = Math.min(1, 2000 / Math.max(w0, h0));
-      var w = Math.round(w0 * sc), h = Math.round(h0 * sc), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-      var cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0, w, h);
-      var r = OMR.process(OMR.grayFromRGBA(cx.getImageData(0, 0, w, h).data, w, h), w, h), crop = null;
-      if (r.ok && aiConf()) { try { crop = nameCrop(im, w0 / w, w0, h0, r); } catch (e) {} }
+      var out = readImage(im, im.naturalWidth || im.width, im.naturalHeight || im.height);
       if (im.close) im.close();
-      if (!r.ok) return r;
-      // ảnh phiếu đã nắn thẳng, làm phẳng sáng: thu nhỏ còn 1000 px ngang để lưu
-      var rc = document.createElement('canvas'); rc.width = r.rect.w; rc.height = r.rect.h;
-      var id = rc.getContext('2d').createImageData(r.rect.w, r.rect.h), d = id.data, g = r.rect.data;
-      for (var i = 0, j = 0; i < g.length; i++, j += 4) { d[j] = d[j + 1] = d[j + 2] = g[i]; d[j + 3] = 255; }
-      rc.getContext('2d').putImageData(id, 0, 0);
-      var oc = document.createElement('canvas'); oc.width = 1000; oc.height = Math.round(1000 * r.rect.h / r.rect.w);
-      oc.getContext('2d').drawImage(rc, 0, 0, oc.width, oc.height);
-      return { ok: true, read: r, url: oc.toDataURL('image/jpeg', 0.72), crop: crop };
+      return out;
     });
+  }
+  function readImage(im, w0, h0) {           // im: ảnh đã giải mã hoặc canvas chứa một khung hình camera
+    var sc = Math.min(1, 2000 / Math.max(w0, h0));
+    var w = Math.round(w0 * sc), h = Math.round(h0 * sc), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    var cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0, w, h);
+    var r = OMR.process(OMR.grayFromRGBA(cx.getImageData(0, 0, w, h).data, w, h), w, h), crop = null;
+    if (!r.ok) return r;
+    if (aiConf()) { try { crop = nameCrop(im, w0 / w, w0, h0, r); } catch (e) {} }
+    // ảnh phiếu đã nắn thẳng, làm phẳng sáng: thu nhỏ còn 1000 px ngang để lưu
+    var rc = document.createElement('canvas'); rc.width = r.rect.w; rc.height = r.rect.h;
+    var id = rc.getContext('2d').createImageData(r.rect.w, r.rect.h), d = id.data, g = r.rect.data;
+    for (var i = 0, j = 0; i < g.length; i++, j += 4) { d[j] = d[j + 1] = d[j + 2] = g[i]; d[j + 3] = 255; }
+    rc.getContext('2d').putImageData(id, 0, 0);
+    var oc = document.createElement('canvas'); oc.width = 1000; oc.height = Math.round(1000 * r.rect.h / r.rect.w);
+    oc.getContext('2d').drawImage(rc, 0, 0, oc.width, oc.height);
+    return { ok: true, read: r, url: oc.toDataURL('image/jpeg', 0.72), crop: crop };
   }
   function buildResult(read) {
     var sbd = read.sbd.text, stt = null;
@@ -180,34 +186,117 @@
       p2: read.p2.map(function (rows) { return rows.map(function (a) { return a.ans; }); }), p3: read.p3.map(function (a) { return a.text; }),
       flags: read.flags, tl: null, t: Date.now() };
   }
+  function contOn() { return state.cont !== false; }     // chấm liên tục: bài rõ ràng tự lưu, bài cần xem lại để sau
   function isClean(res) {
     if (res.stt === null || state.results[res.stt] || elsewhere(res.stt) || !keyOf(res)) return false;
-    if (res.who && (res.who.by === 'lech' || res.who.by === 'lech-nhe' || res.who.by === 'ten-chua-chac')) return false;
+    if ((state.pend || []).some(function (p) { return p.res.stt === res.stt; })) return false;
+    var by = res.who && res.who.by;
+    if (by === 'lech' || by === 'lech-nhe' || by === 'ten-chua-chac' || (res.who && res.who.order)) return false;
     return !relevantFlags(res).some(function (f) { return f.kind !== 'erased'; });
+  }
+  // Hai lần đọc có phải cùng một tờ phiếu: cùng mã đề, và hoặc cùng số báo danh đọc rõ, hoặc các câu trả lời gần như giống hệt.
+  function answersDiff(a, b) {
+    var n = 0, i, j;
+    for (i = 0; i < 40; i++) if ((a.p1[i] || '') !== (b.p1[i] || '')) n++;
+    for (i = 0; i < 8; i++) for (j = 0; j < 4; j++) if (((a.p2[i] || [])[j] || '') !== ((b.p2[i] || [])[j] || '')) n++;
+    for (i = 0; i < 6; i++) if ((a.p3[i] || '') !== (b.p3[i] || '')) n++;
+    return n;
+  }
+  function sameSheet(a, b) {
+    if (!a || !b || a.made !== b.made) return false;
+    var d = answersDiff(a, b), sbdOk = /^\d+$/.test(a.sbd || '') && a.sbd === b.sbd;
+    return sbdOk ? d <= 3 : (d === 0 && (a.sbd || '') === (b.sbd || ''));
+  }
+  // Số báo danh của một lớp thường xếp cùng thứ tự với sổ điểm. Khi các bài đã chấm cho thấy đúng như vậy (từ 3 bài trở lên),
+  // một bài mới mà số báo danh và số thứ tự đi ngược nhau thì phải để thầy cô xem lại, không tự lưu.
+  function sbdNum(r) { return /^\d{3,}$/.test(r.sbd || '') ? parseInt(r.sbd, 10) : null; }
+  function orderOk(res) {
+    var n = sbdNum(res); if (n === null || res.stt === null) return true;
+    var ps = Object.keys(state.results).map(function (k) { var r = state.results[k]; return [sbdNum(r), r.stt, (r.sbd || '').length]; })
+      .filter(function (p) { return p[0] !== null && p[2] === res.sbd.length && p[1] !== res.stt; }).sort(function (x, y) { return x[0] - y[0]; });
+    if (ps.length < 3) return true;
+    for (var i = 1; i < ps.length; i++) if (ps[i][1] <= ps[i - 1][1] || ps[i][0] === ps[i - 1][0]) return true;   // các bài cũ không theo quy luật: không xét
+    return ps.every(function (p) { return p[0] !== n && (p[0] < n) === (p[1] < res.stt); });
   }
   function handleFiles(list, auto) {
     for (var i = 0; i < list.length; i++) queue.push({ file: list[i], auto: auto && list.length > 1 });
     pump();
   }
+  // Mỗi lần chỉ đọc một ảnh (việc nặng), còn việc nhờ AI đọc tên chạy song song ở nền: chụp phiếu tiếp theo không phải chờ.
   function pump() {
-    if (busy || cur || !queue.length) { renderScan(); return; }
-    var job = queue.shift(); busy = true; $('scanErr').hidden = true;
-    $('busyTxt').textContent = 'Đang đọc phiếu…' + (queue.length ? ' (còn ' + queue.length + ' ảnh)' : ''); $('busy').hidden = false;
+    if (busy || !queue.length) { renderScan(); return; }
+    var job = queue.shift(); busy = true; $('scanErr').hidden = true; renderScan();
     setTimeout(function () {
-      readSheet(job.file).then(function (r) {
-        busy = false; $('busy').hidden = true;
-        if (!r.ok) { $('scanErr').textContent = r.error; $('scanErr').hidden = false; pump(); return; }
-        var res = buildResult(r.read), conf = aiConf();
-        var next = function () { if (job.auto && isClean(res)) { commit(res, r.url); pump(); } else openReview(res, r.url, true); };
-        if (!conf || !r.crop || Date.now() < aiPauseUntil) return next();
-        busy = true; $('busyTxt').textContent = 'Đang đọc tên học sinh…'; $('busy').hidden = false;
-        aiReadName(r.crop, conf).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
-          res.who = { by: res.stt !== null ? 'sbd' : null, err: (e && e.message) || 'lỗi' };
-          aiWarm(true);
-          if (++aiFails >= 3) { aiPauseUntil = Date.now() + 45000; aiFails = 0; toast('Máy chủ AI đang bận, tạm chưa đọc tên trong ít phút. Thầy cô chọn học sinh theo họ tên trên ảnh.', 6000); }
-        }).then(function () { busy = false; $('busy').hidden = true; next(); });
-      }).catch(function (e) { busy = false; $('busy').hidden = true; $('scanErr').textContent = (e && e.message) || 'Không đọc được ảnh này.'; $('scanErr').hidden = false; pump(); });
-    }, 40);
+      readSheet(job.file).then(function (r) { busy = false; if (!r.ok) failJob(job, r.error); else afterRead(r, job); pump(); })
+        .catch(function (e) { busy = false; failJob(job, (e && e.message) || 'Không đọc được ảnh này.'); pump(); });
+    }, 30);
+  }
+  function failJob(job, msg) {
+    $('scanErr').textContent = msg; $('scanErr').hidden = false;
+    if (contOn() || job.auto) {
+      var u = ''; try { u = job.file ? URL.createObjectURL(job.file) : ''; } catch (e) {}
+      fails.unshift({ id: ++seq, url: u, error: msg }); fails.slice(12).forEach(function (f) { try { URL.revokeObjectURL(f.url); } catch (e) {} }); fails = fails.slice(0, 12);
+    }
+    renderScan();
+  }
+  function afterRead(r, job, res) {
+    res = res || buildResult(r.read); var conf = aiConf();
+    if (!conf || !r.crop || Date.now() < aiPauseUntil) return settle(res, r.url, job);
+    naming++; renderScan();
+    aiReadName(r.crop, conf).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
+      res.who = { by: res.stt !== null ? 'sbd' : null, err: (e && e.message) || 'lỗi' };
+      aiWarm(true);
+      if (++aiFails >= 3) { aiPauseUntil = Date.now() + 45000; aiFails = 0; toast('Máy chủ AI đang bận, tạm chưa đọc tên trong ít phút. Thầy cô chọn học sinh theo họ tên trên ảnh.', 6000); }
+    }).then(function () { naming--; settle(res, r.url, job); });
+  }
+  // Phiếu đã đọc xong: rõ ràng thì lưu luôn, còn lại đưa vào danh sách chờ xem lại.
+  function settle(res, url, job) {
+    var auto = contOn() || job.auto, old = res.stt !== null ? state.results[res.stt] : null, s = student(res.stt);
+    if (auto && old && sameSheet(old, res)) { note('Phiếu của em ' + (s ? s.name : '') + ' đã chấm rồi, bỏ qua ảnh trùng.', false, job); return renderScan(); }
+    if (auto && (state.pend || []).some(function (p) { return sameSheet(p.res, res) && /^\d+$/.test(res.sbd || ''); })) { note('Phiếu này đã có trong danh sách chờ xem lại.', false, job); return renderScan(); }
+    if (!orderOk(res)) { res.who = res.who || { by: 'sbd' }; res.who.order = true; }
+    if (auto && isClean(res)) { commit(res, url); note('Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
+    else {
+      var p = addPend(res, url);
+      if (!contOn() && !cur && !live.on) openPend(p.id, false);                        // kiểu chấm từng phiếu: mở ngay để thầy cô xem
+      else note('Thêm 1 phiếu cần xem lại: ' + pendWhy(res), false, job);
+    }
+    renderScan();
+  }
+  function note(msg, ok, job) {
+    if (live.on) { $('liveLast').textContent = (ok ? '✓ ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : ''); if (!ok) beep(330, 160); liveCount(); }
+    else if (contOn() || (job && job.auto)) toast(msg, 2200);
+  }
+  /* ---------- phiếu chờ xem lại ---------- */
+  function addPend(res, url) {
+    var p = { id: Date.now().toString(36) + (++seq), res: res }; state.pend.push(p);
+    if (url) { pimg[p.id] = url; idbDo('readwrite', function (st) { st.put(url, 'p' + p.id); }); }
+    persist(); return p;
+  }
+  function dropPend(id) { state.pend = state.pend.filter(function (p) { return p.id !== id; }); delete pimg[id]; idbDo('readwrite', function (st) { st.delete('p' + id); }); persist(); }
+  function pendUrl(id) { return pimg[id] ? Promise.resolve(pimg[id]) : idbGet('p' + id).then(function (u) { if (u) pimg[id] = u; return u; }); }
+  function pendWhy(res) {
+    var w = [], by = res.who && res.who.by, nf = relevantFlags(res).filter(function (f) { return f.kind !== 'erased'; }).length;
+    if (res.stt === null) w.push('chưa rõ học sinh');
+    else if (state.results[res.stt] || elsewhere(res.stt)) w.push('học sinh đã có bài chấm');
+    else if (by === 'lech' || by === 'lech-nhe' || by === 'ten-chua-chac' || (res.who && res.who.order)) w.push('kiểm tra học sinh');
+    if (!keyOf(res)) w.push('chưa rõ mã đề');
+    if (nf) w.push(nf + ' ô tô cần xem');
+    return w.length ? w.join(', ') : 'xem lại rồi lưu';
+  }
+  // Phiếu chờ kế tiếp để mở sau khi xử lý xong một phiếu: mở từ danh sách thì lấy phiếu đứng ngay sau; kiểu chấm từng phiếu thì lấy phiếu chưa xem lần nào.
+  function nextPend(idx, fromList) {
+    var p = fromList ? state.pend[idx] : (contOn() ? null : state.pend.filter(function (x) { return !x.seen; })[0]);
+    if (p) openPend(p.id, fromList);
+  }
+  function pendIndex(id) { for (var i = 0; i < state.pend.length; i++) if (state.pend[i].id === id) return i; return -1; }
+  function openPend(id, fromList) {
+    var p = state.pend.filter(function (x) { return x.id === id; })[0]; if (!p || cur) return;
+    pendUrl(id).then(function (u) {
+      if (cur) return;
+      p.seen = true; openReview(p.res, u, true); cur.pend = id; cur.fromList = !!fromList;
+      $('rvSaveNext').hidden = !!fromList || live.on;
+    });
   }
   function commit(res, url) {
     if (state.remote) res.sent = false;            // máy chụp: đánh dấu chưa gửi về máy nạp dữ liệu
@@ -220,6 +309,12 @@
   function renderScan() {
     var ok = ready(), n = state.cls ? state.cls.students.length : 0, d = doneCount();
     $('scanNeed').hidden = ok; $('btnCam').disabled = $('btnPick').disabled = !ok;
+    var nq = queue.length + (busy ? 1 : 0);
+    $('busy').hidden = !(nq || naming);
+    $('busyTxt').textContent = nq ? 'Đang đọc ' + nq + ' phiếu…' + (naming ? ' Đang tìm tên ' + naming + ' phiếu…' : '') : 'Đang tìm tên ' + naming + ' phiếu…';
+    if ($('chkCont')) $('chkCont').checked = contOn();
+    if ($('btnLive')) { $('btnLive').hidden = !LIVE_OK; $('btnLive').disabled = !ok; $('btnCam').classList.toggle('primary', !LIVE_OK); }
+    renderPend();
     $('progTxt').textContent = d + '/' + n; $('progBar').style.width = (n ? 100 * d / n : 0) + '%';
     var mine = localCount(), unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
     if ($('sendNote')) $('sendNote').hidden = !(state.remote && mine);
@@ -232,6 +327,99 @@
       box.appendChild(el('button', { type: 'button', on: { click: function () { openExisting(stt); } } },
         [el('span', { className: 'muted num', text: String(stt) }), el('span', { className: 'nm', text: s ? s.name : '' }), el('span', { className: 'sc num', text: fmt(total(r)) })]));
     });
+  }
+
+  function renderPend() {
+    var box = $('pend'); if (!box) return; box.textContent = '';
+    var n = state.pend.length + fails.length; $('pendH').hidden = box.hidden = !n; $('pendH').textContent = 'Cần xem lại (' + n + ')';
+    fails.forEach(function (f) {
+      box.appendChild(el('div', { className: 'failrow' }, [f.url ? el('img', { src: f.url, alt: 'Ảnh không đọc được' }) : null,
+        el('span', { className: 'nm', text: 'Chụp lại phiếu này: ' + f.error }),
+        el('button', { type: 'button', className: 'btn', text: 'Bỏ', on: { click: function () { try { URL.revokeObjectURL(f.url); } catch (e) {} fails = fails.filter(function (x) { return x !== f; }); renderScan(); } } })]));
+    });
+    state.pend.forEach(function (p) {
+      var s = student(p.res.stt), cv = el('canvas', { width: 330, height: 50, className: 'strip' }), g = grade(p.res);
+      pendUrl(p.id).then(function (u) { if (u) return loadImg(u).then(function (im) { var k = im.naturalWidth / T.W, b = T.nameLine; cv.getContext('2d').drawImage(im, b[0] * k, b[1] * k, (b[2] - b[0]) * k, (b[3] - b[1]) * k, 0, 0, cv.width, cv.height); }); }).catch(function () {});
+      box.appendChild(el('button', { type: 'button', on: { click: function () { openPend(p.id, true); } } },
+        [cv, el('span', { className: 'nm' }, [el('b', { text: s ? s.stt + '. ' + s.name : 'Chưa rõ học sinh' }), el('small', { text: pendWhy(p.res) })]), el('span', { className: 'sc num', text: g ? fmt(g.tn) : '–' })]));
+    });
+  }
+
+  /* ---------- quét liên tục bằng camera trong app ----------
+     Mở camera ngay trong trang. App dò tờ phiếu trong từng khung hình; khi phiếu nằm trọn trong khung và đứng yên thì tự chụp, đọc,
+     rồi chờ đưa phiếu khác vào. Việc tìm tên và lưu bài chạy ở nền như khi chụp ảnh. */
+  var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, hold: false, holdAt: 0, lost: 0, lastRes: null, best: null, tries: 0, n: 0, ac: null, small: null, snap: null, wake: null, force: false };
+  var LIVE_OK = !window.claude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!OMR.find && !!document.getElementById('live');
+  function beep(f, ms) { try { var a = live.ac; if (!a) return; var o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.value = 0.2; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + ms / 1000); } catch (e) {} }
+  function liveMsg(t) { $('liveMsg').textContent = t; }
+  function liveCount() { $('liveCount').textContent = 'Đã quét ' + live.n + ' · đã chấm ' + doneCount() + '/' + (state.cls ? state.cls.students.length : 0) + (state.pend.length ? ' · cần xem lại ' + state.pend.length : ''); }
+  function liveStart() {
+    if (!ready()) return;
+    if (!LIVE_OK) return toast('Trình duyệt này không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 5000);
+    try { var AC = window.AudioContext || window.webkitAudioContext; if (AC && !live.ac) live.ac = new AC(); if (live.ac && live.ac.resume) live.ac.resume(); } catch (e) {}
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).then(function (st) {
+      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false;
+      var v = $('liveVideo'); v.srcObject = st; var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
+      $('live').hidden = false; liveMsg('Đưa trọn tờ phiếu vào khung hình và giữ yên máy'); $('liveLast').textContent = ''; liveCount();
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { live.wake = w; }, function () {}); } catch (e) {}
+      live.timer = setTimeout(liveTick, 400);
+    }, function (e) {
+      toast(e && e.name === 'NotAllowedError' ? 'Chưa được phép dùng camera. Hãy cho phép trang này dùng camera, hoặc dùng nút Chụp từng phiếu.' : 'Không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 6000);
+    });
+  }
+  function liveStop() {
+    if (!live.on && !live.stream) return;
+    live.on = false; clearTimeout(live.timer);
+    if (live.stream) { try { live.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} } live.stream = null;
+    var v = $('liveVideo'); try { v.pause(); v.srcObject = null; } catch (e) {}
+    try { if (live.wake) live.wake.release(); } catch (e) {} live.wake = null;
+    $('live').hidden = true; renderScan();
+  }
+  function liveDraw(q, W, H, good) {           // vẽ khung quanh tờ phiếu đang thấy; q: 4 góc theo tỉ lệ 0..1 của khung hình
+    var cv = $('liveOv'), cw = cv.clientWidth, ch = cv.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
+    var cx = cv.getContext('2d'); cx.clearRect(0, 0, cv.width, cv.height); if (!q) return;
+    var k = Math.min(cw / W, ch / H) * dpr, ox = (cv.width - W * k) / 2, oy = (cv.height - H * k) / 2;
+    cx.beginPath(); q.forEach(function (p, i) { var x = ox + p[0] * W * k, y = oy + p[1] * H * k; if (i) cx.lineTo(x, y); else cx.moveTo(x, y); }); cx.closePath();
+    cx.lineWidth = 4 * dpr; cx.strokeStyle = good ? '#22c55e' : '#ffffff'; cx.stroke();
+  }
+  function liveTick() {
+    if (!live.on) return;
+    var v = $('liveVideo'), W = v.videoWidth, H = v.videoHeight;
+    if (!W || !H || v.readyState < 2) { live.timer = setTimeout(liveTick, 200); return; }
+    var sc = Math.min(1, 900 / Math.max(W, H)), w = Math.round(W * sc), h = Math.round(H * sc);
+    var c = live.small || (live.small = document.createElement('canvas')); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var cx = c.getContext('2d', { willReadFrequently: true }), f = null;
+    try { cx.drawImage(v, 0, 0, w, h); f = OMR.find(OMR.grayFromRGBA(cx.getImageData(0, 0, w, h).data, w, h), w, h); } catch (e) {}
+    var q = f ? f.quad.map(function (p) { return [p[0] / w, p[1] / h]; }) : null, now = Date.now();
+    if (!q) {
+      live.stable = 0; live.prev = null;
+      if (++live.lost >= 2 && live.hold) { live.hold = false; live.best = null; live.tries = 0; }
+      if (!live.hold && live.lost === 2) liveMsg('Đưa trọn tờ phiếu vào khung hình và giữ yên máy');
+    } else {
+      live.lost = 0;
+      var move = live.prev ? Math.max.apply(null, q.map(function (p, i) { return Math.max(Math.abs(p[0] - live.prev[i][0]), Math.abs(p[1] - live.prev[i][1])); })) : 1;
+      live.stable = move < 0.012 ? live.stable + 1 : 0; live.prev = q;
+      if (live.hold && now - live.holdAt > 3500) live.hold = false;     // phiếu vẫn nằm đó sau 3,5 giây: đọc lại, là phiếu cũ thì bỏ qua
+      if (!live.hold && (live.stable >= 2 || live.force)) liveGrab(v, W, H);
+      else if (!live.hold) liveMsg('Giữ yên máy…');
+    }
+    liveDraw(q, W, H, live.hold || live.stable >= 2);
+    live.timer = setTimeout(liveTick, 150);
+  }
+  function liveGrab(v, W, H) {
+    var c = live.snap || (live.snap = document.createElement('canvas')), force = live.force, r; c.width = W; c.height = H; live.force = false; live.stable = 0;
+    try { c.getContext('2d').drawImage(v, 0, 0, W, H); r = readImage(c, W, H); } catch (e) { r = { ok: false }; }
+    if (!r.ok) { liveMsg('Chưa đọc rõ. Giữ yên máy, đủ sáng, thấy đủ 4 ô đen ở 4 góc'); return; }
+    var res = buildResult(r.read), bad = relevantFlags(res).filter(function (f) { return f.kind !== 'erased'; }).length + (keyOf(res) ? 0 : 3);
+    if (!live.best || bad < live.best.bad) live.best = { r: r, res: res, bad: bad };
+    if (live.best.bad > 0 && ++live.tries < 3 && !force) { liveMsg('Đang đọc lại cho rõ, giữ yên máy…'); return; }
+    var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0;
+    if (live.lastRes && sameSheet(live.lastRes, b.res)) { liveMsg('Phiếu này đã quét. Đưa phiếu tiếp theo vào'); return; }
+    live.lastRes = b.res; live.n++; beep(880, 110); liveCount();
+    liveMsg('Đã quét. Đưa phiếu tiếp theo vào');
+    var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Mã đề ' + (b.res.made || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
+    afterRead(b.r, { auto: true, live: true }, b.res);
   }
 
   /* ---------- màn hình xem lại một phiếu ---------- */
@@ -282,6 +470,7 @@
     state.key.codes.forEach(function (c) { cs.appendChild(el('option', { value: c, text: c })); });
     cs.value = keyOf(cur.res) ? cur.res.made : '';
     $('rvRead').textContent = 'Đọc trên phiếu: số báo danh ' + (res.sbd || 'không tô') + ', mã đề ' + (res.made || 'không tô') + '.';
+    $('rvSave').textContent = 'Lưu';
     var wh = res.who; $('rvWho').hidden = !(wh && (wh.text || wh.err));
     if (wh && wh.text) $('rvWho').textContent = 'Tên AI đọc được: ' + wh.text + '.';
     else if (wh && wh.err) $('rvWho').textContent = 'Chưa đọc được tên bằng AI (' + wh.err + '), đang dùng số báo danh.';
@@ -311,6 +500,7 @@
     var by = res.who ? res.who.by : null, other = by === 'lech' ? student(res.who.sbdStt) : null;
     if (by === 'lech') box.appendChild(el('div', { className: 'alert', text: 'Số báo danh tô là của em ' + (other ? other.name : '?') + ', nhưng tên viết tay là em khác. App đang chọn theo tên viết tay, thầy cô kiểm tra lại.' }));
     if (by === 'lech-nhe') box.appendChild(el('div', { className: 'alert', text: 'Tên viết tay đọc được không khớp rõ với số báo danh. App đang chọn theo số báo danh, thầy cô kiểm tra lại.' }));
+    if (res.who && res.who.order && by !== 'tay') box.appendChild(el('div', { className: 'alert', text: 'Số báo danh của phiếu này không theo thứ tự với các bài đã chấm. Thầy cô kiểm tra học sinh đã chọn.' }));
     if (by === 'ten-chua-chac') box.appendChild(el('div', { className: 'alert', text: 'Tên viết tay đọc chưa chắc. Thầy cô kiểm tra học sinh đã chọn.' }));
     if (res.stt === null) box.appendChild(el('div', { className: 'alert', text: (res.who && res.who.text ? 'Tên đọc được và số báo danh đều không khớp' : 'Số báo danh không khớp') + ' học sinh nào trong lớp. Nhìn phần họ tên ở trên rồi chọn học sinh.' }));
     else if ((state.results[res.stt] && res.stt !== cur.orig) || elsewhere(res.stt)) box.appendChild(el('div', { className: 'alert', text: 'Học sinh này đã có bài chấm. Lưu sẽ thay bài cũ.' }));
@@ -361,14 +551,21 @@
     if (!keyOf(res)) return toast('Hãy chọn mã đề.');
     var go = function () {
       if (cur.orig !== null && cur.orig !== res.stt) { delete state.results[cur.orig]; delete imgs[cur.orig]; idbDo('readwrite', function (st) { st.delete(String(cur.orig)); }); linkSend({ t: 'delete', stt: cur.orig }); }
-      var url = cur.url; commit(res, url); cur = null; $('review').hidden = true;
-      if (next && !queue.length) $('fCam').click(); else pump();
+      var url = cur.url, pid = cur.pend, fromList = cur.fromList, idx = pid ? pendIndex(pid) : -1; commit(res, url); if (pid) dropPend(pid); cur = null; $('review').hidden = true;
+      if (next && !queue.length && !busy) $('fCam').click();
+      else if (pid) nextPend(idx, fromList);
+      pump();
     };
     if ((state.results[res.stt] && res.stt !== cur.orig) || elsewhere(res.stt)) ask('Em ' + student(res.stt).name + ' đã có bài chấm. Thay bằng phiếu này?', 'Thay bài cũ').then(function (y) { if (y) go(); });
     else go();
   }
   function dropReview() {
-    if (cur.isNew) return closeReview();
+    if (cur.isNew) {
+      var pid = cur.pend, fromList = cur.fromList, idx = pid ? pendIndex(pid) : -1; if (pid) dropPend(pid);
+      closeReview();
+      if (pid) nextPend(idx, fromList);
+      return;
+    }
     var s = student(cur.orig);
     ask('Xoá bài chấm của em ' + (s ? s.name : '') + '?', 'Xoá').then(function (y) {
       if (!y) return;
@@ -430,7 +627,8 @@
       });
     });
   }
-  function saveGradebook() {
+  function saveGradebook(sure) {
+    if (sure !== true && state.pend && state.pend.length) { ask('Còn ' + state.pend.length + ' phiếu chờ xem lại (ở thẻ Chấm bài) chưa được tính điểm. Vẫn lưu file sổ điểm?', 'Vẫn lưu').then(function (y) { if (y) saveGradebook(true); }); return; }
     var edits = [];
     state.cls.students.forEach(function (s) { var r = state.results[s.stt], t = r ? total(r) : null; if (t !== null) edits.push({ r: s.r, c: state.col, v: t }); });
     if (state.remote) return toast('File sổ điểm nằm trên máy tính. Hãy bấm lưu điểm ở máy tính.');
@@ -467,8 +665,8 @@
     catch (e) { toast('Máy không cho sao chép ở màn hình này.'); }
   }
   function resetResults() {
-    ask('Xoá toàn bộ ' + localCount() + ' bài đã chấm' + (state.remote ? ' trên máy này' : ' của lớp này') + '? Sổ điểm và đáp án vẫn giữ.', 'Xoá kết quả').then(function (y) {
-      if (!y) return; Object.keys(state.results).forEach(function (k) { linkSend({ t: 'delete', stt: Number(k) }); }); state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
+    ask('Xoá toàn bộ ' + localCount() + ' bài đã chấm' + (state.pend && state.pend.length ? ' và ' + state.pend.length + ' phiếu chờ xem lại' : '') + (state.remote ? ' trên máy này' : ' của lớp này') + '? Sổ điểm và đáp án vẫn giữ.', 'Xoá kết quả').then(function (y) {
+      if (!y) return; Object.keys(state.results).forEach(function (k) { linkSend({ t: 'delete', stt: Number(k) }); }); state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
     });
   }
 
@@ -753,7 +951,7 @@
     var go = function () {
       kill(pair.peer); pair.peer = null; pair.conns = []; state.pair = null;
       if (!state.dev) state.dev = randCode(16);
-      state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.results = {}; imgs = {}; lastSaved = [];
+      state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbDo('readwrite', function (st) { st.clear(); });
       persist(); renderAll(); setTab('setup'); linkOpen();
     };
@@ -765,7 +963,7 @@
     var unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
     var go = function () {
       clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
-      state.remote = null; state.cls = null; state.key = null; state.col = null; state.results = {}; imgs = {}; lastSaved = [];
+      state.remote = null; state.cls = null; state.key = null; state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
     };
     if (unsent) ask('Còn ' + unsent + ' bài chưa gửi về máy tính. Ngắt ghép sẽ mất các bài này. Vẫn ngắt?', 'Ngắt ghép').then(function (y) { if (y) go(); });
@@ -799,7 +997,7 @@
       state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
         students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name }; }) };
       state.col = 0; state.key = m.key; state.pts = m.pts;
-      if (!same) { state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); }
+      if (!same) { state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); }
       link.status = 'on'; persist(); renderAll(); linkFlush(); if (r.ai) aiWarm(!same);
     } else if (m.t === 'ack') {
       var a = state.results[m.stt]; if (a) { a.sent = true; persist(); renderScan(); }
@@ -869,10 +1067,10 @@
     if (data && data.v === 1) saved = data;
     else { try { saved = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) {} }
     state = (saved && saved.v === 1) ? saved : fresh();
-    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {};
+    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = [];
     renderAll(); setTab(state.tab || 'setup');
-    idbOpen();
-    if ($('verNote')) $('verNote').textContent = VER ? 'Phiên bản app: ' + VER : '';
+    idbOpen().then(function () { renderScan(); });      // ảnh của phiếu chờ xem lại nằm trong IndexedDB: mở xong mới vẽ được dải họ tên
+    if ($('verNote')) $('verNote').textContent = VERNAME ? 'Phiên bản app: ' + VERNAME : '';
     if (aiConf()) setTimeout(function () { aiWarm(); }, 800);
     setTimeout(checkUpdate, 1500);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); if (aiConf()) aiWarm(); } });
@@ -890,6 +1088,13 @@
   $('btnStart').addEventListener('click', function () { setTab('scan'); });
   ['setup', 'scan', 'table'].forEach(function (n) { $('t-' + n).addEventListener('click', function () { setTab(n); }); });
   $('btnCam').addEventListener('click', function () { $('fCam').click(); });
+  if ($('chkCont')) $('chkCont').addEventListener('change', function (e) { state.cont = !!e.target.checked; persist(); renderScan(); });
+  if ($('btnLive')) {
+    $('btnLive').addEventListener('click', liveStart);
+    $('liveClose').addEventListener('click', liveStop);
+    $('liveShot').addEventListener('click', function () { live.force = true; live.hold = false; live.best = null; live.tries = 0; liveMsg('Đang chụp…'); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden && live.on) liveStop(); });
+  }
   $('btnPick').addEventListener('click', function () { $('fPick').click(); });
   $('btnTips').addEventListener('click', function () { $('tips').hidden = !$('tips').hidden; });
   $('fCam').addEventListener('change', function (e) { handleFiles(Array.prototype.slice.call(e.target.files), false); e.target.value = ''; });
@@ -936,7 +1141,7 @@
     var tried = ''; try { tried = sessionStorage.getItem('ctn.upd') || ''; } catch (e) {}
     if (tried === updSeen) return;                   // đã tải lại một lần cho bản này, không lặp
     var justOpened = Date.now() - bootAt < 6000;
-    if (busy || cur || queue.length || (state.tab === 'scan' && !justOpened)) { if (!updTold) { updTold = true; toast('App có bản mới. Tải lại trang để dùng bản mới.', 5000); } return; }
+    if (busy || cur || queue.length || naming || live.on || (state.tab === 'scan' && !justOpened)) { if (!updTold) { updTold = true; toast('App có bản mới. Tải lại trang để dùng bản mới.', 5000); } return; }
     try { sessionStorage.setItem('ctn.upd', updSeen); } catch (e) {}
     location.reload();
   }

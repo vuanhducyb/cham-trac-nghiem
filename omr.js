@@ -423,5 +423,16 @@
     return out;
   }
 
-  return { TPL: TPL, process: process, grayFromRGBA: grayFromRGBA };
+  // Dò nhanh vị trí phiếu trong một khung hình nhỏ (dùng khi quét liên tục): trả về 4 góc theo thứ tự trên-trái, trên-phải, dưới-phải, dưới-trái của phiếu.
+  function find(gray, w, h) {
+    var L = Math.max(w, h), I = integral(gray, w, h);
+    var bin = binarize(gray, w, h, I, Math.max(12, Math.round(L / 40)), 0.72);
+    var blobs = squareBlobs(gray, bin, w, h, I, 1.0e-5 * L * L, 9e-4 * L * L);
+    if (blobs.length < 4) return null;
+    var loc = locate(blobs, w, h); if (!loc) return null;
+    var B = TPL.big, quad = [B[0], B[2], B[7], B[6]].map(function (p) { return mapH(loc.H, p[0], p[1]); });
+    return { quad: quad, small: loc.small, cnt: loc.cnt };
+  }
+
+  return { TPL: TPL, process: process, find: find, grayFromRGBA: grayFromRGBA };
 });
