@@ -59,6 +59,7 @@
   function persist() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
   var toastTimer = 0;
   function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
+  function toastAdd(msg, ms) { var t = $('toast'); toast((t.hidden || !t.textContent ? '' : t.textContent + ' ') + msg, ms); }      // nối vào thông báo đang hiện, không đè mất
   var askQueue = Promise.resolve();
   function ask(msg, yes) {           // hộp hỏi lại dựng trong trang (confirm() của trình duyệt không dùng được ở mọi nơi); hỏi lần lượt từng câu
     var run = function () { return askNow(msg, yes); }, p = askQueue.then(run, run);
@@ -83,10 +84,11 @@
       catch (e) { ok(false); }
     });
   }
-  function idbClearImgs() {            // xoá ảnh phiếu đang chấm, giữ lại file sổ điểm chung ("book:") và kho ảnh đã cất ("a:")
+  function idbClearImgs(keep) {        // xoá ảnh phiếu đang chấm, giữ lại file sổ điểm chung ("book:"), kho ảnh đã cất ("a:") và các khoá trong keep
+    keep = keep || [];
     idbDo('readwrite', function (st) {
       var rq = st.openCursor();
-      rq.onsuccess = function () { var cu = rq.result; if (!cu) return; var k = String(cu.key); if (k.indexOf('book:') !== 0 && k.indexOf('a:') !== 0) cu.delete(); cu.continue(); };
+      rq.onsuccess = function () { var cu = rq.result; if (!cu) return; var k = String(cu.key); if (k.indexOf('book:') !== 0 && k.indexOf('a:') !== 0 && keep.indexOf(k) < 0) cu.delete(); cu.continue(); };
     });
   }
   function idbGet(k) { return new Promise(function (ok) { try { if (!idb) return ok(null); var rq = idb.transaction('img').objectStore('img').get(k); rq.onsuccess = function () { ok(rq.result || null); }; rq.onerror = function () { ok(null); }; } catch (e) { ok(null); } }); }
@@ -144,7 +146,7 @@
     }
     return '';
   }
-  function ready() { return !!(state.cls && state.col !== null && state.key); }
+  function ready() { return !!(state.cls && state.col !== null && state.key) && !(state.remote && state.remote.need); }
   function elsewhere(stt) { return !!(state.remote && state.remote.done && state.remote.done.indexOf(stt) >= 0 && !state.results[stt]); }   // máy khác đã chấm em này
   function doneCount() { return state.cls ? state.cls.students.filter(function (s) { return state.results[s.stt] || elsewhere(s.stt); }).length : 0; }
   function localCount() { return Object.keys(state.results).length; }
@@ -177,10 +179,9 @@
     var books = state.books || [], lb = $('lops'); $('st1note').hidden = !!c || !!books.length;
     $('btnCls').textContent = c || books.length ? 'Nạp thêm hoặc đổi file sổ điểm' : 'Chọn file sổ điểm';
     lb.textContent = ''; lb.hidden = $('lopsH').hidden = $('btnBooksClear').hidden = !books.length || rm;
-    if (!rm) books.forEach(function (bk) { var row = el('div', { className: 'chips', role: 'radiogroup', 'aria-label': 'Các lớp trong file ' + bk.fileName }); lb.appendChild(row); bk.classes.forEach(function (k) {
-      var on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop);
-      row.appendChild(el('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(on), on: { click: function () { pickClass(bk.id, k.lop); } } }, [el('b', { text: k.lop }), el('small', { text: k.parts[0].students.length + ' HS' })]));
-    }); });
+    if (!rm && books.length) khoiList(lb, books.map(function (bk) {
+      return { id: bk.id, title: bookTitle(bk), list: bk.classes.map(function (k) { return { lop: k.lop, sub: k.parts[0].students.length + ' HS', on: !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop) }; }) };
+    }), uiKhoi, function (id) { uiKhoi = id; renderSetup(); }, function (id, lop) { pickClass(id, lop); });
     var box = $('cols'); box.textContent = '';
     $('st2note').hidden = !!c; $('st2').classList.toggle('done', state.col !== null);
     if (c) c.columns.forEach(function (col) {
@@ -192,7 +193,7 @@
     if (cc && cc.filled) $('colWarn').textContent = 'Cột ' + cc.label + (isBook() && cc.kind === 'tn' ? ' (TN)' : '') + ' đang có ' + cc.filled + ' điểm. Khi lưu, điểm của những em đã chấm sẽ ghi đè lên điểm cũ; các em chưa chấm giữ nguyên.';
     $('st3').classList.toggle('done', !!k); $('st3note').hidden = !!k; $('st3state').hidden = !k;
     if (k) $('st3state').textContent = k.codes.length + ' mã đề: ' + k.codes.join(', ') + ' · Phần I ' + k.n1 + ' câu · Phần II ' + k.n2 + ' câu · Phần III ' + k.n3 + ' câu';
-    $('btnKey').textContent = k ? 'Đổi file đáp án' : 'Chọn file đáp án';
+    $('btnKey').textContent = k ? 'Đổi file đáp án' : 'Chọn file đáp án'; renderKeys();
     $('pt1').value = fmt(state.pts.p1); $('pt2').value = fmt(state.pts.p2); $('pt3').value = fmt(state.pts.p3); $('pt2mode').value = state.pts.p2mode;
     $('pt2').disabled = state.pts.p2mode === 'ladder'; $('st4').classList.toggle('done', !!k);
     var m = maxTN(); $('ptMax').textContent = 'Điểm trắc nghiệm tối đa: ' + (m === null ? 'chưa có đáp án' : fmt(m));
@@ -250,25 +251,102 @@
     var cc = colOf(), pi = cc ? cc.p : 0;
     state.cls.students = k.parts[pi].students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; });
   }
-  function wipeWork() { state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbClearImgs(); }
-  // keepLabel: tên môn đang chấm, để lớp mới chọn sẵn đúng môn đó; sameBook: cùng một file (cùng khối) thì đáp án đang nạp vẫn dùng được
-  function openClass(bookId, lop, keepLabel, sameBook) {
+  // keep: mã các phiếu chờ xem lại cần giữ (phiếu mang số báo danh của lớp sắp mở)
+  function wipeWork(keep) {
+    keep = keep || [];
+    state.col = null; state.tlImp = null; state.results = {};
+    state.pend = (state.pend || []).filter(function (p) { return keep.indexOf(p.id) >= 0; });
+    var np = {}; state.pend.forEach(function (p) { if (pimg[p.id]) np[p.id] = pimg[p.id]; }); pimg = np;
+    fails = []; imgs = {}; lastSaved = []; idbClearImgs(state.pend.map(function (p) { return 'p' + p.id; }));
+  }
+  function pendFor(students) {          // các phiếu chờ có số báo danh thuộc danh sách học sinh này
+    var sb = {}; (students || []).forEach(function (st) { if (st.sbd) sb[String(st.sbd)] = 1; });
+    return (state.pend || []).filter(function (p) { return p.res.sbd && sb[p.res.sbd]; }).map(function (p) { return p.id; });
+  }
+  // Sau khi đổi lớp hoặc đổi đáp án: dò lại học sinh cho các phiếu chờ theo số báo danh của lớp đang mở, phiếu nào đã rõ ràng thì lưu luôn.
+  function repend() {
+    if (!state.cls || !state.pend || !state.pend.length) return;
+    var changed = false;
+    state.pend.slice().forEach(function (p) {
+      var r = p.res;
+      if (hasSbd() && /^\d+$/.test(r.sbd || '')) { var hit = bySbd(r.sbd); if (hit && r.stt !== hit.stt) { r.stt = hit.stt; r.sbdNear = false; delete r.who; changed = true; } }
+      if (r.stt !== null && !student(r.stt)) { r.stt = null; changed = true; }
+      if (!ready() || r.stt === null) return;
+      var rest = state.pend; state.pend = rest.filter(function (x) { return x !== p; }); var ok = isClean(r); state.pend = rest;
+      if (ok) pendUrl(p.id).then(function (u) { if (state.pend.indexOf(p) < 0 || state.results[r.stt]) return; dropPend(p.id); commit(r, u); });
+    });
+    if (changed) { persist(); renderScan(); }
+  }
+  // Tên khối của một file sổ điểm chung: lấy theo số đứng đầu tên lớp (8A → Khối 8)
+  function bookTitle(bk) { var m = /^\d+/.exec((bk && bk.classes && bk.classes[0] && bk.classes[0].lop) || ''); return m ? 'Khối ' + m[0] : String((bk && bk.fileName) || 'Sổ điểm').replace(/\.[^.]+$/, ''); }
+  // Danh sách khối, rồi các lớp của khối đang chọn. groups: [{ id, title, list: [{ lop, sub, on, dis }] }]
+  var uiKhoi = null, clsKhoi = null;
+  function khoiList(box, groups, sel, onKhoi, onCls) {
+    box.textContent = '';
+    var cur = groups.filter(function (g) { return g.id === sel; })[0] || groups.filter(function (g) { return g.list.some(function (k) { return k.on; }); })[0] || groups[0];
+    var top = el('div', { className: 'chips khoi', role: 'radiogroup', 'aria-label': 'Chọn khối' }); box.appendChild(top);
+    groups.forEach(function (g) {
+      top.appendChild(el('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(g === cur), on: { click: function () { onKhoi(g.id); } } }, [el('b', { text: g.title }), el('small', { text: g.list.length + ' lớp' })]));
+    });
+    var row = el('div', { className: 'chips', role: 'group', 'aria-label': 'Các lớp của ' + cur.title }); box.appendChild(row);
+    cur.list.forEach(function (k) {
+      row.appendChild(el('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(!!k.on), disabled: !!k.dis, on: { click: function () { onCls(cur.id, k.lop); } } }, [el('b', { text: k.lop }), el('small', { text: k.sub })]));
+    });
+  }
+  /* Đáp án lưu theo khối (file sổ điểm) và môn: state.keys[mã] = đáp án; state.keyFor = mã của đáp án đang dùng.
+     Đổi sang khối hoặc môn khác: có đáp án đã lưu thì tự dùng; chưa có thì bỏ đáp án đang dùng (nó là của khối khác) để thầy cô nạp. */
+  function keyId(bookId, label) { return bookId + '|' + label; }
+  function keyBase() { var c = state.cls; return !c || c.remote ? '' : (c.kind === 'chung' ? 'k:' + bookTitle(bookOf(c.bookId)) : ''); }      // sổ vnEdu từng lớp: đáp án giữ nguyên khi đổi file, không lưu riêng
+  function keyNow() { var c = colOf(), b = keyBase(); return b && c ? keyId(b, c.label) : ''; }
+  function rememberKey() {
+    var id = keyNow(); if (!id || !state.key) return;
+    if (!state.keys) state.keys = {}; state.keys[id] = state.key; state.keyFor = id;
+  }
+  function useSavedKey() {              // gọi sau khi đổi lớp hoặc môn
+    var id = keyNow(); if (!id) return;
+    if (state.keys && state.keys[id]) { var same = state.keyFor === id && !!state.key; state.key = state.keys[id]; state.keyFor = id; return same ? '' : 'used'; }
+    if (state.keyFor && state.keyFor !== id) { state.key = null; state.keyFor = null; return 'none'; }
+    return '';
+  }
+  function keyTitle(id) { var i = id.lastIndexOf('|'); return id.slice(2, i) + ' · ' + id.slice(i + 1); }
+  function renderKeys() {
+    var box = $('keyList'); if (!box) return; box.textContent = '';
+    var ids = Object.keys(state.keys || {}).sort(function (x, y) { return keyTitle(x).localeCompare(keyTitle(y), 'vi', { numeric: true }); });
+    box.hidden = $('keyListH').hidden = !ids.length || !!state.remote; if (box.hidden) return;
+    ids.forEach(function (id) {
+      var k = state.keys[id], on = state.keyFor === id && !!state.key;
+      box.appendChild(el('div', { className: 'archrow' }, [
+        el('div', { className: 'nm' }, [el('b', { text: keyTitle(id) + (on ? ' (đang dùng)' : '') }), el('small', { text: k.codes.length + ' mã đề: ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : '') + (k.fileName ? ' · ' + k.fileName : '') })]),
+        el('button', { className: 'btn danger', type: 'button', text: 'Xoá', 'aria-label': 'Xoá đáp án ' + keyTitle(id), on: { click: function () {
+          ask('Xoá đáp án đã lưu của ' + keyTitle(id) + '?' + (on && localCount() ? ' Đáp án này đang dùng để chấm ' + localCount() + ' bài: hãy lưu điểm trước.' : ''), 'Xoá đáp án').then(function (y) {
+            if (!y) return; delete state.keys[id]; if (state.keyFor === id) { state.keyFor = null; state.key = null; } persist(); renderAll();
+          });
+        } } })]));
+    });
+  }
+  // keepLabel: tên môn đang chấm, để lớp mới chọn sẵn đúng môn đó; sameBook: cùng một file (cùng khối) thì đáp án đang nạp vẫn dùng được;
+  // quiet: máy chụp (điện thoại) yêu cầu đổi lớp, không đổi thẻ hay hiện thông báo trên máy này
+  function openClass(bookId, lop, keepLabel, sameBook, quiet) {
     var b = bookOf(bookId); if (!b) return;
+    var kc = b.classes.filter(function (k) { return k.lop === lop; })[0];
+    rememberKey();
     state.cls = { kind: 'chung', bookId: bookId, fileName: b.fileName, b64: null, lop: lop, isXls: false, columns: [], students: [] };
-    wipeWork(); refreshBookClass();
+    wipeWork(kc ? pendFor(kc.parts[0].students) : []); refreshBookClass();
     var col = keepLabel ? state.cls.columns.filter(function (c) { return c.label === keepLabel; })[0] : null;
     if (col) { state.col = colKey(col); refreshBookClass(); }
-    persist(); renderAll();
-    if (!col) return;
-    if (state.key && sameBook) { setTab('scan'); toast('Đang chấm lớp ' + lop + ' · ' + col.label + '. Đáp án giữ nguyên.', 5000); }
-    else { setTab('setup'); toast('Đã chuyển sang lớp ' + lop + ' · ' + col.label + '. Lớp này ở file khác: thầy cô nạp đáp án của khối này ở bước 3 rồi bấm Bắt đầu chấm.', 8000); try { $('st3').scrollIntoView({ block: 'start' }); } catch (e) {} }
+    if (col) { if (!sameBook && !state.keyFor && state.key) state.keyFor = 'khối trước'; useSavedKey(); }      // khối khác: dùng đáp án đã lưu của khối đó, chưa có thì phải nạp
+    persist(); renderAll(); repend();
+    if (!col || quiet) return;
+    if (state.key) { setTab('scan'); toast('Đang chấm lớp ' + lop + ' · ' + col.label + (sameBook ? '. Đáp án giữ nguyên.' : '. Dùng lại đáp án đã nạp cho khối này.'), 5000); }
+    else { setTab('setup'); toast('Đã chuyển sang lớp ' + lop + ' · ' + col.label + '. Khối này chưa có đáp án đã lưu: thầy cô nạp đáp án ở bước 3 rồi bấm Bắt đầu chấm.', 8000); try { $('st3').scrollIntoView({ block: 'start' }); } catch (e) {} }
   }
   function pickClass(bookId, lop, keep) {
     if (isBook() && state.cls.bookId === bookId && state.cls.lop === lop) return;
     var c0 = colOf(), keepLabel = keep && isBook() && c0 ? c0.label : null, sameBook = isBook() && state.cls.bookId === bookId;
     var n = localCount() + (state.pend ? state.pend.length : 0);
-    if (!n) return openClass(bookId, lop, keepLabel, sameBook);
-    var cur0 = state.cls, keepSc = isBook() && colOf() && localCount(), pd = state.pend.length ? ' ' + state.pend.length + ' phiếu chờ xem lại sẽ bị bỏ.' : '', msg = keepSc
+    if (!localCount() && !(state.pend || []).some(function (p) { return true; })) return openClass(bookId, lop, keepLabel, sameBook);
+    var bk0 = bookOf(bookId), kc0 = bk0 && bk0.classes.filter(function (k) { return k.lop === lop; })[0], kp = kc0 ? pendFor(kc0.parts[0].students).length : 0, drop = state.pend.length - kp;
+    var cur0 = state.cls, keepSc = isBook() && colOf() && localCount(), pd = (kp ? ' ' + kp + ' phiếu chờ mang số báo danh lớp ' + lop + ' sẽ được chấm theo lớp ' + lop + '.' : '') + (drop ? ' ' + drop + ' phiếu chờ xem lại khác sẽ bị bỏ.' : ''), msg = keepSc
       ? 'Đổi sang lớp ' + lop + '? Điểm lớp ' + cur0.lop + ' (' + localCount() + ' bài) sẽ được ghi vào file sổ điểm giữ trong app, ảnh các bài được cất vào mục "Ảnh đã lưu trong app" ở thẻ Bảng điểm.' + pd
       : 'Đổi sang lớp ' + lop + ' sẽ xoá kết quả đang chấm' + (cur0 && cur0.lop ? ' của lớp ' + cur0.lop : '') + ' (ảnh các bài vẫn được cất trong app). Thầy cô đã lưu file điểm chưa?' + pd;
     ask(msg, 'Đổi lớp').then(function (y) {
@@ -278,27 +356,67 @@
       else go();
     });
   }
-  // Bảng chọn lớp để chấm tiếp (mở từ thẻ Chấm bài, Bảng điểm)
-  function clsOpen() {
-    var books = state.books || [];
-    if (state.remote) return toast('Máy này đang ghép với máy tính: đổi lớp ở máy tính.');
-    if (!books.length) { goHome(); return toast('Chọn file sổ điểm của lớp tiếp theo ở bước 1.', 5000); }
-    var box = $('clsList'), c = state.cls, col = colOf(); box.textContent = '';
-    books.forEach(function (bk) {
-      var row = el('div', { className: 'chips', role: 'group', 'aria-label': 'Các lớp trong file ' + bk.fileName }); box.appendChild(row);
-      bk.classes.forEach(function (k) {
-        var on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop), done = 0;
+  // Bảng chọn lớp để chấm tiếp (mở từ thẻ Chấm bài, Bảng điểm). Trên máy chụp đang ghép: danh sách lớp do máy tính gửi sang, chọn lớp là nhờ máy tính đổi.
+  function clsOpen() { clsKhoi = null; clsRender(true); }
+  function clsRender(first) {
+    var rm = state.remote, box = $('clsList'), c = state.cls, col = colOf(), groups = [];
+    if (rm) { var seen = {}; (rm.classes || []).forEach(function (k) { if (!seen[k.b]) { seen[k.b] = { id: k.b, title: k.g || 'Khối', list: [] }; groups.push(seen[k.b]); } var on = k.b === rm.book && k.lop === rm.lop; seen[k.b].list.push({ lop: k.lop, sub: on ? 'đang chấm' : (k.done ? k.done + ' điểm' : k.n + ' HS'), on: on, dis: on }); }); }
+    else (state.books || []).forEach(function (bk) {
+      groups.push({ id: bk.id, title: bookTitle(bk), list: bk.classes.map(function (k) {
+        var done = 0, on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop);
         if (col && c && c.kind === 'chung') k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
-        row.appendChild(el('button', { className: 'chip', type: 'button', 'aria-pressed': String(on), disabled: on, on: { click: function () { $('clsPanel').hidden = true; pickClass(bk.id, k.lop, true); } } },
-          [el('b', { text: k.lop }), el('small', { text: on ? 'đang chấm' : (done ? done + ' điểm' : k.parts[0].students.length + ' HS') })]));
-      });
+        return { lop: k.lop, sub: on ? 'đang chấm' : (done ? done + ' điểm' : k.parts[0].students.length + ' HS'), on: on, dis: on };
+      }) });
     });
-    $('clsNote').textContent = (c && c.kind === 'chung' && col ? 'Đang chấm lớp ' + c.lop + ' · ' + col.label + '. ' : '') + 'Chọn lớp chấm tiếp: app ghi điểm lớp đang chấm vào file, cất ảnh, rồi mở lớp mới với đúng môn này. Lớp cùng khối thì đáp án giữ nguyên.';
-    $('clsPanel').hidden = false;
+    if (!groups.length) {
+      if (rm) return toast('Máy tính chưa gửi danh sách lớp. Máy tính cần nạp file "Sổ điểm chung" (nhiều lớp) thì điện thoại mới chuyển lớp được.', 7000);
+      goHome(); return toast('Chọn file sổ điểm của lớp tiếp theo ở bước 1.', 5000);
+    }
+    khoiList(box, groups, clsKhoi, function (id) { clsKhoi = id; clsRender(false); }, function (id, lop) { $('clsPanel').hidden = true; if (rm) remotePick(id, lop); else pickClass(id, lop, true); });
+    var lopNow = rm ? rm.lop : (c && c.kind === 'chung' ? c.lop : ''), monNow = rm ? rm.col : (col ? col.label : '');
+    $('clsNote').textContent = (lopNow && monNow ? 'Đang chấm lớp ' + lopNow + ' · ' + monNow + '. ' : '') + 'Chọn khối, rồi chọn lớp chấm tiếp: ' + (rm ? 'máy tính' : 'app') + ' ghi điểm lớp đang chấm vào file, cất ảnh, rồi mở lớp mới với đúng môn này. Cùng khối thì đáp án giữ nguyên; sang khối khác thì dùng đáp án đã lưu của khối đó.';
+    $('clsHome').hidden = !!rm; $('clsPanel').hidden = false;
+  }
+  function remotePick(b, lop) {         // máy chụp: nhờ máy tính đổi lớp
+    var unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length, r = state.remote;
+    if (link.status !== 'on') return toast('Đang mất kết nối với máy tính. Chờ nối lại rồi chuyển lớp.', 5000);
+    if (unsent) return toast('Còn ' + unsent + ' bài chưa gửi về máy tính. Chờ gửi xong rồi chuyển lớp.', 5000);
+    var kp = 0; (state.pend || []).forEach(function (p) { if (sbdOtherClass(p.res.sbd) === lop) kp++; });
+    var drop = (state.pend || []).length - kp;
+    ask('Chuyển sang lớp ' + lop + '? Máy tính sẽ ghi điểm lớp ' + (r.lop || 'đang chấm') + ' vào file sổ điểm và cất ảnh các bài.' + (kp ? ' ' + kp + ' phiếu chờ mang số báo danh lớp ' + lop + ' sẽ được chấm theo lớp ' + lop + '.' : '') + (drop ? ' ' + drop + ' phiếu chờ xem lại khác sẽ bị bỏ.' : ''), 'Chuyển lớp')
+      .then(function (y) { if (!y) return; linkSend({ t: 'switch', b: b, lop: lop }); toast('Đang nhờ máy tính chuyển sang lớp ' + lop + '…', 8000); });
+  }
+  // Gợi ý khi các phiếu chờ xem lại mang số báo danh của một lớp khác (chụp nhầm lớp, hoặc chưa đổi lớp)
+  function otherClsHint() {
+    var box = $('otherCls'); if (!box) return;
+    var tally = {}, top = '', n = 0;
+    (state.pend || []).forEach(function (p) { if (p.res.stt !== null) return; var o = sbdOtherClass(p.res.sbd); if (o) { tally[o] = (tally[o] || 0) + 1; if (tally[o] > n) { n = tally[o]; top = o; } } });
+    box.hidden = !top; if (!top) return;
+    $('otherClsTxt').textContent = n + ' phiếu chờ xem lại mang số báo danh của lớp ' + top + ', không phải lớp đang chấm.';
+    $('btnOtherCls').textContent = 'Chuyển sang lớp ' + top + ' và chấm các phiếu này';
+    $('btnOtherCls').onclick = function () {
+      if (state.remote) { var k = (state.remote.classes || []).filter(function (x) { return x.lop === top; })[0]; if (k) remotePick(k.b, top); else toast('Máy tính chưa gửi danh sách lớp.'); return; }
+      var hit = null; (state.books || []).forEach(function (bk) { bk.classes.forEach(function (k) { if (k.lop === top) hit = bk.id; }); });
+      if (hit) pickClass(hit, top, true);
+    };
+  }
+  function pendClear() {
+    var n = (state.pend || []).length + fails.length; if (!n) return;
+    ask('Xoá tất cả ' + n + ' phiếu đang chờ xem lại? Các bài đã chấm vẫn giữ.', 'Xoá tất cả').then(function (y) {
+      if (!y) return;
+      (state.pend || []).forEach(function (p) { idbDo('readwrite', function (st) { st.delete('p' + p.id); }); });
+      fails.forEach(function (f) { try { URL.revokeObjectURL(f.url); } catch (e) {} });
+      state.pend = []; pimg = {}; fails = []; $('scanErr').hidden = true; persist(); renderAll();
+    });
   }
   function goHome() { $('clsPanel').hidden = true; setTab('setup'); $('main').scrollTop = 0; }
   function pickCol(col) {
-    var go = function () { state.col = colKey(col); if (isBook()) refreshBookClass(); persist(); renderAll(); };
+    var go = function () {
+      rememberKey(); state.col = colKey(col); if (isBook()) refreshBookClass();
+      var r = useSavedKey(), id = keyNow(); rememberKey(); persist(); renderAll(); repend();
+      if (r === 'used') toastAdd('Dùng đáp án đã lưu của ' + keyTitle(id) + '.', 6000);
+      else if (r === 'none') toastAdd(keyTitle(id) + ' chưa có đáp án đã lưu: thầy cô nạp file đáp án ở bước 3.', 8000);
+    };
     var cc = colOf(), n = localCount();
     if (!(isBook() && cc && state.col !== colKey(col) && (n || state.pend.length))) return go();
     ask('Đổi sang môn ' + col.label + '? ' + (n ? 'Điểm môn ' + cc.label + ' (' + n + ' bài) sẽ được ghi vào file sổ điểm giữ trong app, ảnh các bài được cất vào mục "Ảnh đã lưu trong app" ở thẻ Bảng điểm.' : '') + (state.pend.length ? ' ' + state.pend.length + ' phiếu chờ xem lại sẽ bị bỏ.' : ''), 'Đổi môn').then(function (y) {
@@ -356,7 +474,8 @@
   }
   function onKeyFile(file) {
     readFile(file).then(function (u8) {
-      var k = XlsTool.readKey(u8); k.fileName = file.name; state.key = k; persist(); renderAll();
+      var k = XlsTool.readKey(u8); k.fileName = file.name; state.key = k; state.keyFor = null; rememberKey(); persist(); renderAll(); repend();
+      if (state.keyFor) toast('Đã lưu đáp án cho ' + keyTitle(state.keyFor) + '. Lần sau đổi sang khối này app tự dùng lại.', 5000);
     }).catch(function (e) { toast(e.message || 'Không đọc được file đáp án.', 5000); });
   }
   function onPoints() {
@@ -547,7 +666,10 @@
     $('busyTxt').textContent = nq ? 'Đang đọc ' + nq + ' phiếu…' + (naming ? ' Đang tìm tên ' + naming + ' phiếu…' : '') : 'Đang tìm tên ' + naming + ' phiếu…';
     if ($('chkCont')) $('chkCont').checked = contOn();
     if ($('btnLive')) { $('btnLive').hidden = !LIVE_OK; $('btnLive').disabled = !ok; $('btnCam').classList.toggle('primary', !LIVE_OK); }
-    renderPend();
+    renderPend(); otherClsHint();
+    if ($('btnPendClear')) { $('btnPendClear').hidden = !((state.pend || []).length + fails.length); $('btnPendClear').textContent = 'Xoá tất cả ' + ((state.pend || []).length + fails.length) + ' phiếu chờ xem lại'; }
+    if ($('btnReset2')) $('btnReset2').hidden = !localCount();
+    if ($('needKey')) { var nk = state.remote && state.remote.need; $('needKey').hidden = !nk; if (nk) $('needKeyTxt').textContent = 'Lớp ' + nk.lop + ' · ' + nk.col + ' chưa có đáp án trên máy tính. Thầy cô nạp file đáp án (Excel BTPRO) của khối này ngay tại đây, hoặc nạp trên máy tính.'; }
     $('progTxt').textContent = d + '/' + n; $('progBar').style.width = (n ? 100 * d / n : 0) + '%';
     var mine = localCount(), unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
     if ($('sendNote')) $('sendNote').hidden = !(state.remote && mine);
@@ -898,15 +1020,31 @@
     $('archNote').textContent = note;
     try { if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { if (e && e.quota) $('archNote').textContent = note + ' Trình duyệt còn cho app dùng thêm khoảng ' + mb(Math.max(0, e.quota - (e.usage || 0))) + '.'; }); } catch (e) {}
   }
+  // Ô chọn học sinh: chỉ liệt kê các em CHƯA có bài chấm (và em đang gán cho phiếu này). all = true thì hiện cả lớp.
+  function stuTaken(s) { return !!((state.results[s.stt] && s.stt !== cur.orig) || elsewhere(s.stt)); }
+  function stuFill(all) {
+    var sel = $('rvStu'), hid = 0; sel.textContent = '';
+    sel.appendChild(el('option', { value: '', text: 'Chọn học sinh chưa có bài' }));
+    state.cls.students.forEach(function (s) {
+      var taken = stuTaken(s);
+      if (taken && !all && s.stt !== cur.res.stt) { hid++; return; }
+      sel.appendChild(el('option', { value: String(s.stt), style: taken ? '' : 'color:#b3261e', text: s.stt + '. ' + s.name + (s.sbd ? ' · SBD ' + s.sbd : '') + (taken ? ' (đã chấm)' : '') }));
+    });
+    if (hid) sel.appendChild(el('option', { value: '__all', text: 'Hiện cả ' + hid + ' em đã chấm…' }));
+    sel.value = cur.res.stt === null ? '' : String(cur.res.stt);
+  }
+  function stuPicks() {                  // danh sách bấm nhanh, màu đỏ: các em chưa có bài, hiện khi phiếu chưa rõ học sinh
+    var box = $('rvPick'); if (!box) return; box.textContent = '';
+    var show = cur && cur.res.stt === null; box.hidden = $('rvPickH').hidden = !show; if (!show) return;
+    var left = state.cls.students.filter(function (s) { return !stuTaken(s) && !(state.pend || []).some(function (p) { return p.res.stt === s.stt; }); });
+    $('rvPickH').textContent = left.length ? 'Còn ' + left.length + ' em chưa có bài. Bấm vào tên để chọn:' : 'Cả lớp đã có bài chấm. Nếu phiếu này chấm lại cho một em, chọn "Hiện cả … em đã chấm" ở ô Học sinh.';
+    left.forEach(function (s) {
+      box.appendChild(el('button', { type: 'button', text: s.stt + '. ' + s.name + (s.sbd ? ' · SBD ' + s.sbd : ''), on: { click: function () { var sel = $('rvStu'); sel.value = String(s.stt); sel.dispatchEvent(new Event('change', { bubbles: true })); } } }));
+    });
+  }
   function openReview(res, url, isNew) {
     cur = { res: JSON.parse(JSON.stringify(res)), url: url || null, isNew: isNew, orig: isNew ? null : res.stt };
-    var sel = $('rvStu'); sel.textContent = '';
-    sel.appendChild(el('option', { value: '', text: 'Chọn học sinh' }));
-    state.cls.students.forEach(function (s) {
-      var taken = (state.results[s.stt] && s.stt !== cur.orig) || elsewhere(s.stt);
-      sel.appendChild(el('option', { value: String(s.stt), text: s.stt + '. ' + s.name + (s.sbd ? ' · SBD ' + s.sbd : '') + (taken ? ' (đã chấm)' : '') }));
-    });
-    sel.value = cur.res.stt === null ? '' : String(cur.res.stt);
+    stuFill(false);
     var cs = $('rvCode'); cs.textContent = '';
     if (!keyOf(cur.res)) cs.appendChild(el('option', { value: '', text: 'Chọn mã đề' }));
     state.key.codes.forEach(function (c) { cs.appendChild(el('option', { value: c, text: c })); });
@@ -935,7 +1073,7 @@
     idbGet(String(stt)).then(function (u) { if (u) imgs[stt] = u; openReview(r, u, false); });
   }
   function updateReview() {
-    var res = cur.res, g = grade(res), k = state.key, m = maxTN();
+    var res = cur.res, g = grade(res), k = state.key, m = maxTN(); stuPicks(); $('rvStu').classList.toggle('need', res.stt === null);
     $('rvScore').textContent = g ? fmt(round2(g.tn + (res.tl || 0))) : '–';
     $('rvParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · I: ' + g.n1 + '/' + k.n1 + ' · II: ' + g.n2 + ' ý · III: ' + g.n3 + '/' + k.n3 : 'Chưa có mã đề nên chưa tính điểm';
     var box = $('rvFlags'); box.textContent = '';
@@ -1475,9 +1613,50 @@
     }); });
     return out;
   }
+  function sidNow() { return state.cls ? state.cls.fileName + '|' + (state.cls.lop || '') + '|' + state.col + '|' + state.cls.students.length : ''; }
+  function catalog() {                   // danh mục lớp trong các sổ điểm chung (không kèm họ tên), để máy chụp chọn lớp chấm tiếp
+    var col = colOf(), out = [];
+    if (isBook()) (state.books || []).forEach(function (b) { b.classes.forEach(function (k) {
+      var done = 0; if (col) k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
+      out.push({ b: b.id, g: bookTitle(b), lop: k.lop, n: k.parts[0].students.length, done: done });
+    }); });
+    return out;
+  }
+  function cleanKey(k) {                 // đáp án do máy chụp gửi sang: chỉ nhận đúng dạng
+    if (!k || typeof k !== 'object' || !Array.isArray(k.codes) || !k.keys || typeof k.keys !== 'object') return null;
+    var out = { codes: [], keys: {}, n1: 0, n2: 0, n3: 0, fileName: String(k.fileName || 'đáp án gửi từ điện thoại').slice(0, 80) };
+    k.codes.slice(0, 24).forEach(function (c) {
+      c = String(c).slice(0, 8); var src = k.keys[c]; if (!/^\d{1,8}$/.test(c) || !src || typeof src !== 'object' || out.keys[c]) return;
+      var e = { p1: [], p2: [], p3: [] };
+      (Array.isArray(src.p1) ? src.p1 : []).slice(0, 40).forEach(function (a) { e.p1.push(/^[ABCD]$/.test(a) ? a : ''); });
+      (Array.isArray(src.p2) ? src.p2 : []).slice(0, 8).forEach(function (row) { e.p2.push((Array.isArray(row) ? row : []).slice(0, 4).map(function (a) { return a === 'Đ' || a === 'S' ? a : ''; })); });
+      (Array.isArray(src.p3) ? src.p3 : []).slice(0, 6).forEach(function (a) { e.p3.push(String(a == null ? '' : a).slice(0, 6)); });
+      out.codes.push(c); out.keys[c] = e;
+    });
+    if (!out.codes.length) return null;
+    var f = out.keys[out.codes[0]]; out.n1 = f.p1.length; out.n2 = f.p2.length; out.n3 = f.p3.length; return out;
+  }
+  var swBusy = false;
+  function remoteSwitch(c, b, lop) {     // máy chụp nhờ đổi lớp: ghi điểm lớp đang chấm vào file, cất ảnh, mở lớp mới đúng môn, không hỏi lại trên máy này
+    var say = function (msg) { try { c.send({ t: 'note', msg: msg }); } catch (e) {} };
+    var bk = bookOf(String(b)), kc = bk && bk.classes.filter(function (k) { return k.lop === String(lop); })[0];
+    if (!kc) return say('Máy tính không có lớp này trong các sổ điểm đã nạp.');
+    if (!isBook() || !colOf()) return say('Trên máy tính chưa chọn lớp và môn trong sổ điểm chung. Hãy chọn trên máy tính trước.');
+    if (state.cls.bookId === bk.id && state.cls.lop === kc.lop) { lastSig = ''; pairSync(); return; }
+    if (swBusy) return; swBusy = true;
+    var keep = colOf().label, same = state.cls.bookId === bk.id;
+    var open = function () {
+      archiveCurrent().then(function (o) {
+        if (o.full) say('Máy tính hết chỗ lưu ảnh: một số ảnh của lớp vừa chấm chưa được cất.');
+        openClass(bk.id, kc.lop, keep, same, true); swBusy = false; $('toast').hidden = true; lastSig = ''; lastNeed = ''; pairSync();
+      }, function () { swBusy = false; });
+    };
+    if (localCount()) bookWrite().then(open, function (e) { swBusy = false; say('Máy tính chưa ghi được điểm vào file nên chưa chuyển lớp' + (e && e.message ? ': ' + e.message : '.')); });
+    else open();
+  }
   function setupMsg() {
     var col = colOf();
-    return { t: 'setup', sid: state.cls.fileName + '|' + (state.cls.lop || '') + '|' + state.col + '|' + state.cls.students.length, lop: state.cls.lop, col: col ? col.label : '',
+    return { t: 'setup', sid: sidNow(), lop: state.cls.lop, col: col ? col.label : '', classes: catalog(), book: state.cls.bookId || '',
       students: state.cls.students.map(function (s) { return { stt: s.stt, name: s.name, sbd: s.sbd || '' }; }), others: othersSbd(), key: state.key, pts: state.pts,
       ai: state.ai && state.ai.key ? { key: state.ai.key, model: state.ai.model, models: state.ai.models || [] } : null,
       done: Object.keys(state.results).map(Number) };
@@ -1509,6 +1688,9 @@
         return;
       }
       if (!c._ok) return;
+      if ((m.t === 'result' || m.t === 'img') && m.sid && m.sid !== sidNow()) return;      // bài của lớp trước khi đổi: bỏ, không ghi nhầm sang lớp đang mở
+      if (m.t === 'switch') return remoteSwitch(c, m.b, m.lop);
+      if (m.t === 'key') { var nk = cleanKey(m.key); if (!nk) { try { c.send({ t: 'note', msg: 'File đáp án gửi sang không đúng dạng.' }); } catch (e) {} return; } state.key = nk; state.keyFor = null; rememberKey(); persist(); renderAll(); repend(); return; }
       if (m.t === 'result') {
         var r = cleanRes(m.res); if (!r) return;
         tlFill(r);
@@ -1525,10 +1707,15 @@
     c.on('close', function () { var i = pair.conns.indexOf(c); if (i >= 0) pair.conns.splice(i, 1); renderPair(); });
     c.on('error', function () {});
   }
-  var lastSig = '', lastDone = '';
+  var lastSig = '', lastDone = '', lastNeed = '';
   function pairCast(m) { pair.conns.forEach(function (c) { try { if (c.open) c.send(m); } catch (e) {} }); }
   function pairSync() {                 // báo cho các máy chụp khi thiết lập hoặc danh sách bài đã chấm thay đổi
+    if (state.pair && state.pair.on && state.cls && state.col !== null && !state.key) {      // đã đổi sang khối khác mà chưa có đáp án: báo máy chụp để nạp
+      var need = sidNow(); if (need !== lastNeed) { lastNeed = need; lastSig = ''; var cl = colOf(); pairCast({ t: 'needkey', lop: state.cls.lop, col: cl ? cl.label : '', classes: catalog(), book: state.cls.bookId || '' }); }
+      return;
+    }
     if (!state.pair || !state.pair.on || !ready()) return;
+    lastNeed = '';
     var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys, sm.ai && [sm.ai.key, sm.ai.models]]), dn = JSON.stringify(sm.done);
     if (sig !== lastSig) { lastSig = sig; lastDone = dn; pairCast(sm); }
     else if (dn !== lastDone) { lastDone = dn; pairCast({ t: 'done', done: sm.done }); }
@@ -1583,14 +1770,20 @@
     if (!m || typeof m !== 'object' || !state.remote) return;
     if (m.t === 'setup') {
       var same = state.remote.sid === m.sid, r = state.remote, oldAi = r.ai;
-      r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || []; r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || ''), models: Array.isArray(m.ai.models) ? m.ai.models.map(String).slice(0, 8) : [] } : null;
+      r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || []; r.need = null; r.classes = cleanCat(m.classes); r.book = String(m.book || '').slice(0, 24);
+      if (!same) wipeWork(pendFor(Array.isArray(m.students) ? m.students : [])); r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || ''), models: Array.isArray(m.ai.models) ? m.ai.models.map(String).slice(0, 8) : [] } : null;
       if (r.ai && oldAi && oldAi.key === r.ai.key && oldAi.model && r.ai.models.indexOf(oldAi.model) >= 0) r.ai.model = oldAi.model;   // giữ model máy này đã dò thấy đang rảnh
       state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
         students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name, sbd: s.sbd ? String(s.sbd) : '' }; }),
         others: (Array.isArray(m.others) ? m.others : []).slice(0, 80).map(function (o) { return { lop: String(o && o.lop || '').slice(0, 12), sbd: (o && Array.isArray(o.sbd) ? o.sbd : []).slice(0, 200).map(function (x) { return String(x).slice(0, 12); }) }; }) };
       state.col = 0; state.key = m.key; state.pts = m.pts;
-      if (!same) { state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbClearImgs(); }
-      link.status = 'on'; persist(); renderAll(); linkFlush(); if (r.ai) aiWarm(!same);
+      link.status = 'on'; persist(); renderAll(); repend(); linkFlush(); if (r.ai) aiWarm(!same);
+      if (!same && $('toast').textContent.indexOf('Đang nhờ máy tính') === 0) toast('Đang chấm lớp ' + m.lop + ' · ' + m.col + '.', 4000);
+    } else if (m.t === 'needkey') {
+      var rr = state.remote; rr.need = { lop: String(m.lop || '').slice(0, 12), col: String(m.col || '').slice(0, 30) }; rr.classes = cleanCat(m.classes); rr.book = String(m.book || '').slice(0, 24); rr.lop = rr.need.lop; rr.col = rr.need.col;
+      link.status = 'on'; persist(); renderAll(); setTab('scan'); toast('Lớp ' + rr.need.lop + ' thuộc khối khác: cần nạp đáp án của khối này.', 6000);
+    } else if (m.t === 'note') {
+      toast(String(m.msg || '').slice(0, 200), 7000);
     } else if (m.t === 'ack') {
       var a = state.results[m.stt]; if (a) { a.sent = true; persist(); renderScan(); }
     } else if (m.t === 'done') {
@@ -1604,6 +1797,7 @@
       state.remote = null; persist(); renderAll(); toast('Máy tính đã từ chối ghép.', 5000);
     }
   }
+  function cleanCat(a) { return (Array.isArray(a) ? a : []).slice(0, 80).map(function (k) { return { b: String(k && k.b || '').slice(0, 24), g: String(k && k.g || '').slice(0, 24), lop: String(k && k.lop || '').slice(0, 12), n: (k && k.n) | 0, done: (k && k.done) | 0 }; }).filter(function (k) { return k.b && k.lop; }); }
   function linkSend(m) { if (state.remote && link.status === 'on' && link.conn && link.conn.open) { try { link.conn.send(m); } catch (e) {} } }
   function linkFlush() {                // gửi các bài chưa gửi (kèm ảnh phiếu) về máy nạp dữ liệu
     if (!state.remote) return;
@@ -1611,8 +1805,9 @@
     var c = link.conn;
     Object.keys(state.results).forEach(function (k) {
       var r = state.results[k]; if (r.sent) return;
-      try { c.send({ t: 'result', res: r }); } catch (e) { return; }
-      var push = function (u) { if (u && c.open) { try { c.send({ t: 'img', stt: r.stt, url: u }); } catch (e) {} } };
+      var sid = state.remote.sid;
+      try { c.send({ t: 'result', res: r, sid: sid }); } catch (e) { return; }
+      var push = function (u) { if (u && c.open) { try { c.send({ t: 'img', stt: r.stt, url: u, sid: sid }); } catch (e) {} } };
       if (imgs[k]) push(imgs[k]); else idbGet(String(k)).then(push);
     });
   }
@@ -1653,14 +1848,15 @@
     var col = colOf();
     $('ctx').textContent = state.cls ? [(state.cls.lop ? 'Lớp ' + state.cls.lop : 'Đã nạp lớp'), col ? col.label : null, doneCount() + '/' + state.cls.students.length].filter(Boolean).join(' · ') : state.remote ? 'Đang ghép với máy tính' : 'Chưa nạp lớp';
     renderSetup(); renderScan(); renderTable(); renderArch(); pairSync();
-    ['btnNextCls', 'btnNextCls2', 'btnHome'].forEach(function (id) { if ($(id)) $(id).hidden = !!state.remote || !state.cls; });
+    ['btnNextCls', 'btnNextCls2'].forEach(function (id) { if ($(id)) $(id).hidden = !state.cls && !(state.remote && state.remote.need); });
+    if ($('btnHome')) $('btnHome').hidden = !!state.remote || !state.cls;
   }
   function boot(data) {
     var saved = null;
     if (data && data.v === 1) saved = data;
     else { try { saved = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) {} }
     state = (saved && saved.v === 1) ? saved : fresh();
-    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = []; if (!state.books) state.books = []; if (!state.arch) state.arch = {};
+    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = []; if (!state.books) state.books = []; if (!state.arch) state.arch = {}; if (!state.keys) state.keys = {};
     renderAll(); setTab(state.tab || 'setup');
     idbOpen().then(function () { renderScan(); });      // ảnh của phiếu chờ xem lại nằm trong IndexedDB: mở xong mới vẽ được dải họ tên
     if ($('verNote')) $('verNote').textContent = VERNAME ? 'Phiên bản app: ' + VERNAME : '';
@@ -1679,7 +1875,7 @@
   $('btnBooksClear').addEventListener('click', booksClear);
   $('fKey').addEventListener('change', function (e) { if (e.target.files[0]) onKeyFile(e.target.files[0]); e.target.value = ''; });
   ['pt1', 'pt2', 'pt3', 'pt2mode'].forEach(function (id) { $(id).addEventListener('change', onPoints); });
-  $('btnStart').addEventListener('click', function () { setTab('scan'); });
+  $('btnStart').addEventListener('click', function () { rememberKey(); persist(); setTab('scan'); });
   ['setup', 'scan', 'table'].forEach(function (n) { $('t-' + n).addEventListener('click', function () { setTab(n); }); });
   $('btnCam').addEventListener('click', function () { $('fCam').click(); });
   if ($('chkCont')) $('chkCont').addEventListener('change', function (e) { state.cont = !!e.target.checked; persist(); renderScan(); });
@@ -1694,7 +1890,7 @@
   $('btnTips').addEventListener('click', function () { $('tips').hidden = !$('tips').hidden; });
   $('fCam').addEventListener('change', function (e) { handleFiles(Array.prototype.slice.call(e.target.files), false); e.target.value = ''; });
   $('fPick').addEventListener('change', function (e) { handleFiles(Array.prototype.slice.call(e.target.files), true); e.target.value = ''; });
-  $('rvStu').addEventListener('change', function (e) { cur.res.stt = e.target.value === '' ? null : parseInt(e.target.value, 10); cur.res.sbdNear = false; if (cur.res.who) cur.res.who.by = 'tay'; updateReview(); });
+  $('rvStu').addEventListener('change', function (e) { if (e.target.value === '__all') { stuFill(true); return; } cur.res.stt = e.target.value === '' ? null : parseInt(e.target.value, 10); cur.res.sbdNear = false; if (cur.res.who) cur.res.who.by = 'tay'; updateReview(); });
   $('rvCode').addEventListener('change', function (e) { cur.res.made = e.target.value; updateReview(); });
   $('rvTl').addEventListener('input', function (e) { var v = num(e.target.value); cur.res.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? cur.res.tl : v); updateReview(); });
   $('rvSaveNext').addEventListener('click', function () { saveReview(true); });
@@ -1708,6 +1904,13 @@
   if ($('btnPics')) $('btnPics').addEventListener('click', savePics);
   $('btnCopy').addEventListener('click', copyScores);
   ['btnNextCls', 'btnNextCls2'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', clsOpen); });
+  if ($('btnPendClear')) $('btnPendClear').addEventListener('click', pendClear);
+  if ($('btnReset2')) $('btnReset2').addEventListener('click', resetResults);
+  if ($('fKey2')) $('fKey2').addEventListener('change', function (e) {
+    var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    readFile(f).then(function (u8) { var k = XlsTool.readKey(u8); k.fileName = f.name; linkSend({ t: 'key', key: k }); toast('Đã gửi đáp án (' + k.codes.length + ' mã đề) về máy tính.', 5000); })
+      .catch(function (er) { toast((er && er.message) || 'Không đọc được file đáp án.', 5000); });
+  });
   ['btnHome', 'clsHome'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', goHome); });
   if ($('clsClose')) $('clsClose').addEventListener('click', function () { $('clsPanel').hidden = true; });
   if ($('btnClaudeOn')) { $('btnClaudeOn').addEventListener('click', claudeOn); $('btnClaudeOff').addEventListener('click', claudeOff); }
