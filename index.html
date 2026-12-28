@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_014">
+<meta name="ctn-ver" content="v_015">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
-<meta name="claude:search" content="Ứng dụng chấm bài trắc nghiệm bằng ảnh chụp phiếu trả lời ba phần (nhiều lựa chọn, đúng sai, trả lời ngắn). Giáo viên nạp sổ điểm của lớp, chọn cột điểm, nạp đáp án, chụp từng phiếu; ứng dụng đọc số báo danh, mã đề, chấm điểm, hiện họ tên học sinh và ghi điểm vào đúng file sổ điểm. Giao diện tiếng Việt cho điện thoại, ba thẻ Thiết lập, Chấm bài, Bảng điểm. Còn gọi là máy chấm trắc nghiệm, OMR, chấm phiếu tô.">
+<meta name="claude:search" content="Ứng dụng chấm bài trắc nghiệm bằng ảnh chụp phiếu trả lời ba phần (nhiều lựa chọn, đúng sai, trả lời ngắn), kiểu máy chấm phiếu tô ô. Giáo viên nạp sổ điểm của lớp hoặc sổ điểm chung nhiều lớp, chọn lớp và cột điểm, nạp đáp án, rồi chụp hoặc chọn ảnh phiếu; ứng dụng đọc ô đã tô, nhận học sinh theo số báo danh hoặc nhờ Claude đọc họ tên viết tay, tính điểm và ghi vào đúng file sổ điểm. Có màn hình xem lần lượt từng bài theo thứ tự chấm và kho ảnh bài đã đánh dấu đúng sai.">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1746a2">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -127,6 +127,13 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <div class="field"><label for="aiKey">Khoá API</label><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Dán khoá lấy ở aistudio.google.com/apikey"></div>
     <div class="two"><button class="btn primary" id="btnAiSave">Lưu và thử khoá</button><button class="btn danger" id="btnAiOff">Tắt, xoá khoá</button></div>
     <p class="note">Khoá chỉ lưu trên máy này. Số báo danh vẫn được dùng để đối chiếu: nếu tên và số báo danh chỉ hai em khác nhau, app dừng lại cho thầy cô chọn.</p>
+  </div>
+  <div class="step" id="claudeCard" hidden>
+    <header><h2>Đọc tên bằng Claude</h2></header>
+    <p class="note">Dành cho phiếu không tô số báo danh, tô sai, hoặc học sinh chưa có số báo danh trong sổ điểm. App cắt riêng dòng "Họ và tên" trên phiếu, nhờ Claude đọc chữ viết tay, rồi tự dò tên trong danh sách lớp để ghi điểm vào đúng dòng. Chỉ ảnh dòng họ tên được gửi cho Claude; danh sách lớp và điểm không gửi. Phiếu đã nhận ra bằng số báo danh thì không hỏi Claude. Mỗi lần đọc tên tính vào hạn mức tài khoản Claude của thầy cô.</p>
+    <p class="state" id="claudeState"></p>
+    <button class="btn primary" id="btnClaudeOn">Bật đọc tên bằng Claude</button>
+    <button class="btn danger" id="btnClaudeOff" hidden>Tắt đọc tên bằng Claude</button>
   </div>
   <div class="step" id="pairCard" hidden>
     <header><h2>Ghép hai máy</h2></header>
@@ -274,6 +281,7 @@ td.tot{font-weight:700}
     <button class="btn primary big" id="btnSave" disabled>Lưu điểm vào file sổ điểm</button>
     <p class="note" id="saveNote"></p>
     <div class="two"><button class="btn" id="btnDetail" disabled>Xuất bảng chi tiết</button><button class="btn" id="btnCopy" disabled>Sao chép cột điểm</button></div>
+    <button class="btn" id="btnSeq" disabled>Xem lần lượt theo thứ tự chấm để ghi điểm vào phiếu</button>
     <button class="btn" id="btnPics" disabled>Tải ảnh các bài đã chấm (có đánh dấu)</button>
     <button class="btn danger" id="btnReset" disabled>Xoá kết quả chấm của lớp này</button>
   </div>
@@ -305,6 +313,11 @@ td.tot{font-weight:700}
 .panel .body{flex:1;overflow-y:auto}
 .panel .foot{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 16px;border-top:1px solid var(--line);background:var(--surface)}
 .panel .foot .full{grid-column:1/-1}
+.seqwrap{text-align:center}
+.seqname{font-size:26px;font-weight:700;line-height:1.2;margin:4px 0}
+.seqscore{font-size:88px;font-weight:800;line-height:1;margin:10px 0 6px;color:var(--accent)}
+.seqcv{width:100%;height:auto;border:1px solid var(--line);border-radius:10px;margin-top:12px;cursor:zoom-in}
+.seqwrap .check{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:12px;min-height:44px}
 .namecrop{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;display:block}
 .field{display:grid;grid-template-columns:92px 1fr;gap:8px;align-items:center}
 .score{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
@@ -372,15 +385,28 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
     <button class="btn danger" id="rvDrop">Bỏ phiếu này</button>
   </div>
 </div>
+<div class="panel" id="seq" hidden role="dialog" aria-modal="true" aria-labelledby="seqTitle">
+  <div class="head"><h2 id="seqTitle">Ghi điểm vào phiếu</h2><button class="btn" id="seqClose">Đóng</button></div>
+  <div class="body"><div class="wrap seqwrap">
+    <p class="note num" id="seqPos"></p>
+    <p class="seqname" id="seqName"></p>
+    <p class="note num" id="seqInfo"></p>
+    <p class="seqscore num" id="seqScore"></p>
+    <p class="note num" id="seqParts"></p>
+    <label class="check"><input type="checkbox" id="seqRev"> Xem từ bài chấm sau cùng (tờ nằm trên cùng của xấp phiếu đã chấm)</label>
+    <canvas class="seqcv" id="seqCv" width="1000" height="1415" aria-label="Ảnh phiếu đã đánh dấu đúng sai. Bấm để phóng to." hidden></canvas>
+  </div></div>
+  <div class="foot"><button class="btn big" id="seqPrev">‹ Tờ trước</button><button class="btn primary big" id="seqNext">Tờ sau ›</button></div>
+</div>
 <div class="zoom" id="zoom" hidden><canvas id="zoomCv"></canvas><button class="btn" id="zoomClose">Đóng</button></div>
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=24849645"></script>
-<script src="peerjs.min.js?v=24849645"></script>
-<script src="qrcode.js?v=24849645"></script>
-<script src="omr.js?v=24849645"></script>
-<script src="xls.js?v=24849645"></script>
-<script src="app.js?v=24849645"></script>
+<script src="xlsx.full.min.js?v=15ab42dd"></script>
+<script src="peerjs.min.js?v=15ab42dd"></script>
+<script src="qrcode.js?v=15ab42dd"></script>
+<script src="omr.js?v=15ab42dd"></script>
+<script src="xls.js?v=15ab42dd"></script>
+<script src="app.js?v=15ab42dd"></script>
 </body>
 </html>

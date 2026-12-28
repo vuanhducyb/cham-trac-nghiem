@@ -13,6 +13,28 @@
   var link = { peer: null, conn: null, status: 'off', timer: 0 };     // máy này chỉ chụp phiếu, nối tới máy nạp dữ liệu
   // tự nhận tên bằng AI: chỉ ở bản chạy độc lập (trang trong Claude không gọi được máy chủ ngoài)
   var AI_OK = !window.claude && !!window.fetch;
+  // App mở trong Claude: nhờ chính Claude đọc họ tên viết tay (dùng tài khoản Claude của người đang mở, không cần khoá API)
+  var claudeAsk = null, claudeImg = false, cQueue = [], cRun = 0, CLAUDE_CONF = { claude: true };
+  if (window.claude && window.claude.use) {
+    try {
+      window.claude.use('sample').then(function (sm) {
+        if (!sm) return;
+        claudeAsk = sm;
+        return Promise.resolve(sm.limits ? sm.limits() : null).then(function (l) { claudeImg = !!(l && l.images); }, function () { claudeImg = false; });
+      }).then(function () { if (state) renderAll(); }, function () {});
+    } catch (e) {}
+  }
+  function claudeRun(fn) {               // mỗi lúc chỉ hỏi Claude nhiều nhất 2 câu, phần còn lại xếp hàng
+    return new Promise(function (ok, no) { cQueue.push({ fn: fn, ok: ok, no: no }); claudePump(); });
+  }
+  function claudePump() {
+    if (cRun >= 2 || !cQueue.length) return;
+    var j = cQueue.shift(); cRun++;
+    var done = function () { cRun--; claudePump(); };
+    try { j.fn().then(function (v) { j.ok(v); done(); }, function (e) { j.no(e); done(); }); } catch (e) { j.no(e); done(); }
+    claudePump();
+  }
+  function dataBlob(url) { var b = atob(url.split(',')[1]), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Blob([u], { type: 'image/jpeg' }); }
   var VER = (/[?&]v=([0-9a-f]+)/.exec((document.currentScript && document.currentScript.src) || '') || [])[1] || '', bootAt = Date.now();
   var VERNAME = (function () { var m = document.querySelector('meta[name="ctn-ver"]'); return m ? m.getAttribute('content') || '' : ''; })();
   var AI_API = 'https://generativelanguage.googleapis.com/v1beta', AI_MODEL = 'gemini-3.8-flash', aiFails = 0, aiPauseUntil = 0;
@@ -135,7 +157,7 @@
     var kind = { multi: 'tô nhiều ô', faint: 'tô kín nhưng mờ, đã lấy ô đậm nhất', erased: 'có vết tẩy, đã lấy ô đậm hơn' }[f.kind] || f.kind;
     if (f.kind === 'partial') {
       var o = f.part === 'p1' ? ' ' + 'ABCD'[f.which] : f.part === 'p2' ? ' ' + ['Đúng', 'Sai'][f.which] : '';
-      kind = 'ô' + o + ' có nét bút nhưng chưa tô kín, không tính là đã tô';
+      kind = 'ô' + (f.which === undefined ? '' : o) + ' có nét bút nhưng chưa tô kín, không tính là đã tô';
     }
     if (f.part === 'sbd') return 'Số báo danh, cột ' + (f.q + 1) + ': ' + kind;
     if (f.part === 'made') return 'Mã đề, cột ' + (f.q + 1) + ': ' + kind;
@@ -414,9 +436,18 @@
   function afterRead(r, job, res) {
     res = res || buildResult(r.read); var conf = aiConf();
     if (!conf || !r.crop || Date.now() < aiPauseUntil) return settle(res, r.url, job);
+    // Đọc tên bằng Claude là nhánh riêng cho phiếu mà số báo danh không chỉ ra học sinh nào (không tô, tô sai, em chưa có số báo danh trong sổ):
+    // phiếu đã nhận ra học sinh bằng số báo danh thì không hỏi Claude, đỡ tốn lượt dùng.
+    if (conf.claude && res.stt !== null && !res.sbdNear) return settle(res, r.url, job);
+    if (res.stt === null && sbdOtherClass(res.sbd)) return settle(res, r.url, job);      // phiếu của lớp khác: không dò tên trong lớp này, kẻo ghi nhầm cho em trùng tên
     naming++; renderScan();
     aiReadName(r.crop, conf).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
       res.who = { by: res.stt !== null ? 'sbd' : null, err: (e && e.message) || 'lỗi' };
+      if (conf.claude) {
+        if (e && e.code === 'not_granted') { state.ai.claude = false; persist(); renderAi(); toast('Claude chưa được phép đọc tên. Bật lại ở thẻ Thiết lập nếu thầy cô muốn dùng.', 6000); }
+        else if (e && e.code === 'rate_limited') { aiPauseUntil = Date.now() + 120000; toast('Claude báo đã hết lượt lúc này, tạm chưa đọc tên trong ít phút. Thầy cô chọn học sinh theo họ tên trên ảnh.', 7000); }
+        return;
+      }
       aiWarm(true);
       if (++aiFails >= 3) { aiPauseUntil = Date.now() + 45000; aiFails = 0; toast('Máy chủ AI đang bận, tạm chưa đọc tên trong ít phút. Thầy cô chọn học sinh theo họ tên trên ảnh.', 6000); }
     }).then(function () { naming--; settle(res, r.url, job); });
@@ -525,7 +556,7 @@
      Mở camera ngay trong trang. App dò tờ phiếu trong từng khung hình; khi phiếu nằm trọn trong khung và đứng yên thì tự chụp, đọc,
      rồi chờ đưa phiếu khác vào. Việc tìm tên và lưu bài chạy ở nền như khi chụp ảnh. */
   var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, seenAt: 0, hold: false, holdAt: 0, doneC: null, lost: 0, lastRes: null, best: null, tries: 0, n: 0, small: null, snap: null, wake: null, force: false, ok: null, bad: null, bigT: 0, stillT: 0, thumbs: [], noneAt: 0, keep: 0 };
-  var LIVE_OK = !window.claude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!OMR.find && !!document.getElementById('live');
+  var LIVE_OK = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!OMR.find && !!document.getElementById('live');
   // Tiếng báo: phát bằng thẻ audio để điện thoại đang gạt im lặng vẫn nghe được (âm thanh tạo từ mã, không cần file).
   function tone(freq, ms) {
     var sr = 16000, n = Math.round(sr * ms / 1000), b = new Uint8Array(44 + n), dv = new DataView(b.buffer), i;
@@ -701,7 +732,35 @@
     });
   }
   function imgOf(stt) { return imgs[stt] ? Promise.resolve(imgs[stt]) : idbGet(String(stt)).then(function (u) { if (u) imgs[stt] = u; return u; }); }
-  function picName(st, r) { return (st.stt < 10 ? '0' : '') + st.stt + ' ' + st.name.replace(/[\\/:*?"<>|]+/g, ' ') + ' ' + fmt(total(r)) + '.jpg'; }
+  function picName(st, r) { return st.name.replace(/[\\/:*?"<>|]+/g, ' ') + ' (STT ' + st.stt + ') ' + fmt(total(r)) + '.jpg'; }
+  function pad3(n) { return (n < 10 ? '00' : n < 100 ? '0' : '') + n; }
+  // Các bài đã chấm theo đúng thứ tự chấm (thứ tự tờ phiếu trong xấp giấy), bài chấm trước đứng trước.
+  function scanOrder() {
+    return state.cls ? state.cls.students.filter(function (st) { return state.results[st.stt]; }).sort(function (a, b) { return (state.results[a.stt].t || 0) - (state.results[b.stt].t || 0) || a.stt - b.stt; }) : [];
+  }
+  /* Xem lần lượt từng bài theo thứ tự chấm, để thầy cô lật xấp phiếu và ghi điểm lên từng tờ. */
+  var seq2 = { list: [], i: 0 };
+  function seqOpen() {
+    var list = scanOrder().map(function (st, k) { return { stt: st.stt, name: st.name, sbd: st.sbd || '', no: k + 1 }; });
+    if (!list.length) return toast('Chưa có bài nào đã chấm.');
+    if (state.seqRev) list.reverse();
+    seq2 = { list: list, i: 0 }; $('seqRev').checked = !!state.seqRev; $('seq').hidden = false; seqShow();
+  }
+  function seqClose() { $('seq').hidden = true; }
+  function seqGo(d) { var n = seq2.i + d; if (n < 0 || n >= seq2.list.length) return; seq2.i = n; seqShow(); }
+  function seqShow() {
+    var it = seq2.list[seq2.i], r = it && state.results[it.stt]; if (!r) return seqClose();
+    var g = grade(r), n = seq2.list.length, tl = r.tl !== null && r.tl !== undefined;
+    $('seqPos').textContent = 'Tờ ' + (seq2.i + 1) + '/' + n + ' · bài chấm thứ ' + it.no;
+    $('seqName').textContent = it.name;
+    $('seqInfo').textContent = 'STT ' + it.stt + (it.sbd ? ' · SBD ' + it.sbd : (r.sbd ? ' · SBD tô trên phiếu ' + r.sbd : '')) + ' · mã đề ' + (r.made || '?');
+    $('seqScore').textContent = fmt(total(r));
+    $('seqParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + (tl ? ' + tự luận ' + fmt(r.tl) : '') : 'Chưa tính được điểm (mã đề không có trong đáp án)';
+    $('seqPrev').disabled = seq2.i === 0; $('seqNext').disabled = seq2.i === n - 1;
+    var cv = $('seqCv'), want = it.stt; cv.hidden = true;
+    imgOf(it.stt).then(function (u) { if (!u || !seq2.list[seq2.i] || seq2.list[seq2.i].stt !== want) return; return drawShot(cv, u, r, 1000).then(function () { if (seq2.list[seq2.i] && seq2.list[seq2.i].stt === want) cv.hidden = false; }); }).catch(function () {});
+    $('seq').querySelector('.body').scrollTop = 0;
+  }
   function zipName(lop, col) { return ('anh bai da cham ' + (lop || '') + ' ' + (col || '')).replace(/\s+/g, '_').replace(/[\\/:*?"<>|]+/g, '') + '.zip'; }
   // Ảnh phiếu của một bài, đã đánh dấu đúng sai, dạng JPEG. Trả về null nếu máy này không còn ảnh của bài đó.
   function markedJpeg(cv, stt, r) {
@@ -712,7 +771,7 @@
   }
   // Tải về tất cả ảnh phiếu đã chấm, đã đánh dấu, gói trong một file .zip (mỗi học sinh một ảnh, tên file có số thứ tự, họ tên và điểm).
   function savePics() {
-    var list = state.cls ? state.cls.students.filter(function (st) { return state.results[st.stt]; }) : [], btn = $('btnPics');
+    var list = scanOrder(), btn = $('btnPics');
     if (!list.length) return toast('Chưa có bài nào để tải ảnh.');
     var files = [], miss = 0, cv = document.createElement('canvas'), i = 0, label = btn.textContent; btn.disabled = true;
     var done = function () {
@@ -724,7 +783,8 @@
     var next = function () {
       if (i >= list.length) return done();
       var st = list[i++], r = state.results[st.stt]; btn.textContent = 'Đang tạo ảnh ' + i + '/' + list.length + '…';
-      markedJpeg(cv, st.stt, r).then(function (u8) { if (u8) files.push({ name: picName(st, r), bytes: u8 }); else miss++; }).then(next);
+      var no = i;
+      markedJpeg(cv, st.stt, r).then(function (u8) { if (u8) files.push({ name: pad3(no) + ' ' + picName(st, r), bytes: u8 }); else miss++; }).then(next);
     };
     next();
   }
@@ -751,7 +811,7 @@
         toast('Đang cất ảnh ' + (a.lop ? 'lớp ' + a.lop + ' ' : '') + 'vào app: ' + i + '/' + list.length + '…', 20000);
         markedJpeg(cv, st.stt, r).then(function (u8) {
           if (!u8) { out.miss++; return; }
-          return idbPut('a:' + id + ':' + st.stt, u8).then(function (y) { if (y) { a.items[st.stt] = { n: picName(st, r), b: u8.length }; out.n++; } else out.full = true; });
+          return idbPut('a:' + id + ':' + st.stt, u8).then(function (y) { if (y) { a.items[st.stt] = { n: picName(st, r), b: u8.length, t: r.t || Date.now() }; out.n++; } else out.full = true; });
         }).then(next);
       };
       next();
@@ -766,9 +826,9 @@
     });
   }
   function archFiles(id) {
-    var a = state.arch[id], keys = Object.keys(a.items).sort(function (x, y) { return x - y; }), files = [], i = 0;
+    var a = state.arch[id], keys = Object.keys(a.items).sort(function (x, y) { return (a.items[x].t || 0) - (a.items[y].t || 0) || x - y; }), files = [], i = 0;      // theo thứ tự chấm
     return new Promise(function (ok) {
-      var next = function () { if (i >= keys.length) return ok(files); var k = keys[i++]; idbGet('a:' + id + ':' + k).then(function (u8) { if (u8) files.push({ name: a.items[k].n, bytes: u8 }); next(); }); };
+      var next = function () { if (i >= keys.length) return ok(files); var k = keys[i++], no = i; idbGet('a:' + id + ':' + k).then(function (u8) { if (u8) files.push({ name: pad3(no) + ' ' + a.items[k].n.replace(/^\d+ (?=\S)/, ''), bytes: u8 }); next(); }); };
       next();
     });
   }
@@ -946,7 +1006,7 @@
       tb.appendChild(el('tr', null, cells));
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 100) / 100) : '–'; $('sCol').textContent = col ? col.label : '–';
-    $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); if ($('btnPics')) $('btnPics').disabled = !cnt; $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
+    $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); if ($('btnPics')) $('btnPics').disabled = !cnt; if ($('btnSeq')) $('btnSeq').disabled = !localCount(); $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
     renderTl();
     var name = c ? c.fileName : '';
     if (c && c.kind === 'chung' && !state.remote) {
@@ -1138,7 +1198,7 @@
   /* ---------- tự nhận tên học sinh bằng AI ----------
      Cắt riêng dòng "Họ và tên" từ ảnh chụp, gửi đến Gemini (Google) để chép lại chữ viết tay.
      Việc dò tên trong danh sách lớp làm ngay trên máy: danh sách lớp không gửi đi. */
-  function aiConf() { if (!AI_OK) return null; if (state.ai && state.ai.key) return state.ai; return (state.remote && state.remote.ai) || null; }
+  function aiConf() { if (claudeAsk && claudeImg && state.ai && state.ai.claude && !state.remote) return CLAUDE_CONF; if (!AI_OK) return null; if (state.ai && state.ai.key) return state.ai; return (state.remote && state.remote.ai) || null; }
   function nameCrop(im, k, W0, H0, r) {      // k: tỉ lệ ảnh gốc so với ảnh đã thu nhỏ để đọc phiếu
     var b = T.nameLine, q = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(function (p) { var s = r.toPhoto(p[0], p[1]); return [s[0] * k, s[1] * k]; });
     var xs = q.map(function (p) { return p[0]; }), ys = q.map(function (p) { return p[1]; });
@@ -1234,7 +1294,7 @@
   }
   // Hỏi thử mọi model một câu ngắn để biết model nào đang trả lời, rồi ưu tiên model đó cho những lần đọc tên sau.
   function aiWarm(force) {
-    var conf = aiConf(); if (!conf) return Promise.resolve(null);
+    var conf = aiConf(); if (!conf || conf.claude) return Promise.resolve(null);
     if (!force && Date.now() - aiWarmAt < 600000) return Promise.resolve(null);
     aiWarmAt = Date.now();
     var ready = conf.models && conf.models.length ? Promise.resolve() : aiList(conf.key).then(function (ms) { if (ms.length) { conf.models = ms; persist(); } });
@@ -1256,11 +1316,15 @@
   }
   function aiReadName(cropUrl, conf) {
     var prompt = 'Ảnh là một dòng trên phiếu trả lời trắc nghiệm của học sinh Việt Nam: sau dòng chữ in "4. Họ và tên thí sinh:" là họ tên do học sinh viết tay. Hãy chép lại đúng họ tên viết tay đó, có đủ dấu tiếng Việt, không kèm chữ in. Trả về JSON dạng {"ten": "..."}. Nếu không có chữ viết tay hoặc không đọc được thì "ten" là chuỗi rỗng.';
-    return aiAsk(conf, [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: cropUrl.split(',')[1] } }], true).then(function (txt) {
+    var pick = function (txt) {
       var m = /\{[\s\S]*\}/.exec(txt || ''), name = '';
       try { name = m ? String(JSON.parse(m[0]).ten || '') : ''; } catch (e) { name = ''; }
       return name.replace(/\s+/g, ' ').trim().slice(0, 80);
+    };
+    if (conf.claude) return claudeRun(function () { return claudeAsk(prompt, { images: [dataBlob(cropUrl)], modelTier: 'default', cache: false }); }).then(function (r) { return pick(r && r.text); }, function (e) {
+      var er = new Error(e && e.code === 'rate_limited' ? 'Claude báo đã hết lượt lúc này' : e && e.code === 'not_granted' ? 'chưa được phép hỏi Claude' : 'Claude chưa trả lời được'); er.code = e && e.code; throw er;
     });
+    return aiAsk(conf, [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: cropUrl.split(',')[1] } }], true).then(pick);
   }
   // so tên đọc được với danh sách lớp: bỏ dấu, không phân biệt hoa thường, chịu được vài chữ đọc sai
   function fold(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); }
@@ -1313,7 +1377,26 @@
       });
     }).catch(function (e) { renderAi(); toast('Chưa bật được: ' + e.message + '.', 6000); });
   }
+  function claudeOn() {                       // lần hỏi đầu tiên phải bắt đầu từ một lần bấm: Claude hỏi người dùng có cho phép không
+    if (!claudeAsk) return;
+    $('claudeState').textContent = 'Đang hỏi thử Claude…';
+    claudeAsk('Trả lời đúng một từ: OK', { modelTier: 'quick', cache: false }).then(function () {
+      state.ai = Object.assign({}, state.ai || {}, { claude: true }); persist(); renderAll(); toast('Đã bật đọc tên bằng Claude cho phiếu không nhận ra số báo danh.', 5000);
+    }, function (e) {
+      renderAi(); toast(e && e.code === 'not_granted' ? 'Chưa bật được: thầy cô chưa cho phép app hỏi Claude.' : e && e.code === 'rate_limited' ? 'Chưa bật được: Claude báo đã hết lượt lúc này, thử lại sau.' : 'Chưa bật được: Claude chưa trả lời.', 6000);
+    });
+  }
+  function claudeOff() { if (state.ai) { state.ai.claude = false; persist(); renderAll(); } }
   function renderAi() {
+    var cc = $('claudeCard');
+    if (cc) {
+      cc.hidden = !claudeAsk || !!state.remote;
+      if (!cc.hidden) {
+        var onC = !!(state.ai && state.ai.claude);
+        $('claudeState').textContent = !claudeImg ? 'Ở đây Claude chưa nhận ảnh từ app, nên chưa đọc tên được.' : onC ? 'Đang bật.' : 'Chưa bật.';
+        $('btnClaudeOn').hidden = onC; $('btnClaudeOn').disabled = !claudeImg; $('btnClaudeOff').hidden = !onC;
+      }
+    }
     var card = $('aiCard'); if (!card) return;
     card.hidden = !AI_OK || !!state.remote; if (card.hidden) return;
     var on = !!(state.ai && state.ai.key);
@@ -1373,7 +1456,7 @@
     for (i = 0; i < 40; i++) r.p1.push(s(x.p1 && x.p1[i], 1));
     for (i = 0; i < 8; i++) { r.p2.push([]); for (j = 0; j < 4; j++) r.p2[i].push(s(x.p2 && x.p2[i] && x.p2[i][j], 1)); }
     for (i = 0; i < 6; i++) r.p3.push(s(x.p3 && x.p3[i], 6));
-    (Array.isArray(x.flags) ? x.flags : []).slice(0, 200).forEach(function (f) { if (f && typeof f === 'object') r.flags.push({ part: s(f.part, 4), q: f.q | 0, sub: f.sub == null ? null : f.sub | 0, kind: s(f.kind, 8) }); });
+    (Array.isArray(x.flags) ? x.flags : []).slice(0, 200).forEach(function (f) { if (f && typeof f === 'object') r.flags.push({ part: s(f.part, 4), q: f.q | 0, sub: f.sub == null ? null : f.sub | 0, kind: s(f.kind, 8), which: f.which == null ? undefined : f.which | 0 }); });
     if (x.edited) r.edited = true;
     return r;
   }
@@ -1590,6 +1673,14 @@
   $('btnDetail').addEventListener('click', saveDetail);
   if ($('btnPics')) $('btnPics').addEventListener('click', savePics);
   $('btnCopy').addEventListener('click', copyScores);
+  if ($('btnClaudeOn')) { $('btnClaudeOn').addEventListener('click', claudeOn); $('btnClaudeOff').addEventListener('click', claudeOff); }
+  if ($('btnSeq')) {
+    $('btnSeq').addEventListener('click', seqOpen); $('seqClose').addEventListener('click', seqClose);
+    $('seqPrev').addEventListener('click', function () { seqGo(-1); }); $('seqNext').addEventListener('click', function () { seqGo(1); });
+    $('seqRev').addEventListener('change', function () { state.seqRev = $('seqRev').checked; persist(); seqOpen(); });
+    $('seqCv').addEventListener('click', function () { var it = seq2.list[seq2.i]; if (!it) return; imgOf(it.stt).then(function (u) { if (u) drawShot($('zoomCv'), u, state.results[it.stt]).then(function () { $('zoom').hidden = false; }); }); });
+    document.addEventListener('keydown', function (e) { if ($('seq').hidden || !$('zoom').hidden) return; if (e.key === 'ArrowRight') seqGo(1); else if (e.key === 'ArrowLeft') seqGo(-1); else if (e.key === 'Escape') seqClose(); });
+  }
   $('btnReset').addEventListener('click', resetResults);
   if ($('tlBox')) {
     $('btnTl').addEventListener('click', function () { if (!state.cls) return toast('Hãy nạp sổ điểm của lớp trước.'); $('fTl').click(); });
