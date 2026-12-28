@@ -6,6 +6,10 @@
   var state, imgs = {}, cur = null, queue = [], busy = false, idb = null, lastSaved = [];
   var dlPromise = (window.claude && window.claude.use) ? window.claude.use('downloads') : null;
   var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // ghép hai máy: chỉ có ở bản chạy độc lập, khi trang đã nạp thư viện PeerJS và thư viện vẽ mã QR
+  var CAN_PAIR = !window.claude && !!window.Peer && !!window.qrcode && !!window.RTCPeerConnection;
+  var pair = { peer: null, conns: [], status: 'off', err: '' };      // máy này nạp dữ liệu, chờ điện thoại ghép vào
+  var link = { peer: null, conn: null, status: 'off', timer: 0 };     // máy này chỉ chụp phiếu, nối tới máy nạp dữ liệu
   var DL_OK = 'gif png jpg jpeg webp mp4 webm txt json md docx pptx epub csv ttf html svg pdf xlsx zip'.split(' ');
 
   function fresh() { return { v: 1, cls: null, col: null, key: null, pts: { p1: 0.25, p2: 0.25, p2mode: 'each', p3: 0.5 }, results: {}, tab: 'setup' }; }
@@ -26,7 +30,12 @@
   function persist() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
   var toastTimer = 0;
   function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
-  function ask(msg, yes) {           // hộp hỏi lại dựng trong trang (confirm() của trình duyệt không dùng được ở mọi nơi)
+  var askQueue = Promise.resolve();
+  function ask(msg, yes) {           // hộp hỏi lại dựng trong trang (confirm() của trình duyệt không dùng được ở mọi nơi); hỏi lần lượt từng câu
+    var run = function () { return askNow(msg, yes); }, p = askQueue.then(run, run);
+    askQueue = p; return p;
+  }
+  function askNow(msg, yes) {
     return new Promise(function (ok) {
       $('dlgMsg').textContent = msg; $('dlgYes').textContent = yes || 'Đồng ý'; $('dlg').hidden = false;
       function done(v) { $('dlg').hidden = true; $('dlgYes').onclick = $('dlgNo').onclick = null; ok(v); }
@@ -68,7 +77,9 @@
   function student(stt) { return state.cls ? state.cls.students.filter(function (s) { return s.stt === stt; })[0] || null : null; }
   function colOf() { return state.cls && state.col !== null ? state.cls.columns.filter(function (c) { return c.c === state.col; })[0] || null : null; }
   function ready() { return !!(state.cls && state.col !== null && state.key); }
-  function doneCount() { return state.cls ? state.cls.students.filter(function (s) { return state.results[s.stt]; }).length : 0; }
+  function elsewhere(stt) { return !!(state.remote && state.remote.done && state.remote.done.indexOf(stt) >= 0 && !state.results[stt]); }   // máy khác đã chấm em này
+  function doneCount() { return state.cls ? state.cls.students.filter(function (s) { return state.results[s.stt] || elsewhere(s.stt); }).length : 0; }
+  function localCount() { return Object.keys(state.results).length; }
   function relevantFlags(res) {
     var k = state.key; if (!k) return res.flags || [];
     return (res.flags || []).filter(function (f) { return f.part === 'sbd' || f.part === 'made' || (f.part === 'p1' && f.q < k.n1) || (f.part === 'p2' && f.q < k.n2) || (f.part === 'p3' && f.q < k.n3); });
@@ -84,7 +95,9 @@
 
   /* ---------- thẻ Thiết lập ---------- */
   function renderSetup() {
-    var c = state.cls, k = state.key;
+    var c = state.cls, k = state.key, rm = !!state.remote;
+    ['st1', 'st2', 'st3', 'st4', 'sbdNote'].forEach(function (id) { $(id).hidden = rm; });
+    renderPair();
     $('libErr').hidden = !!window.XLSX;
     $('st1').classList.toggle('done', !!c); $('st1note').hidden = !!c; $('st1state').hidden = !c;
     if (c) $('st1state').textContent = (c.lop ? 'Lớp ' + c.lop + ' · ' : '') + c.students.length + ' học sinh · ' + c.fileName;
@@ -115,7 +128,7 @@
         persist(); renderAll();
         if (!gb.isXls) toast('File này không phải .xls 97-2003: khi lưu sẽ mất định dạng. Nên dùng file .xls tải từ vnEdu.', 6000);
       }
-      if (doneCount()) ask('Nạp sổ điểm mới sẽ xoá kết quả đang chấm' + (state.cls.lop ? ' của lớp ' + state.cls.lop : '') + '. Thầy cô đã lưu file điểm chưa?', 'Nạp lớp mới').then(function (y) { if (y) apply(); });
+      if (localCount()) ask('Nạp sổ điểm mới sẽ xoá kết quả đang chấm' + (state.cls.lop ? ' của lớp ' + state.cls.lop : '') + '. Thầy cô đã lưu file điểm chưa?', 'Nạp lớp mới').then(function (y) { if (y) apply(); });
       else apply();
     }).catch(function (e) { toast(e.message || 'Không đọc được file sổ điểm.', 5000); });
   }
@@ -163,7 +176,7 @@
       flags: read.flags, tl: null, t: Date.now() };
   }
   function isClean(res) {
-    if (res.stt === null || state.results[res.stt] || !keyOf(res)) return false;
+    if (res.stt === null || state.results[res.stt] || elsewhere(res.stt) || !keyOf(res)) return false;
     return !relevantFlags(res).some(function (f) { return f.kind !== 'erased'; });
   }
   function handleFiles(list, auto) {
@@ -185,9 +198,10 @@
     }, 40);
   }
   function commit(res, url) {
+    if (state.remote) res.sent = false;            // máy chụp: đánh dấu chưa gửi về máy nạp dữ liệu
     state.results[res.stt] = res; lastSaved = [res.stt].concat(lastSaved.filter(function (s) { return s !== res.stt; })).slice(0, 6);
     if (url) { imgs[res.stt] = url; idbDo('readwrite', function (st) { st.put(url, String(res.stt)); }); }
-    persist(); renderAll();
+    persist(); renderAll(); linkFlush();
   }
 
   /* ---------- thẻ Chấm bài ---------- */
@@ -195,6 +209,9 @@
     var ok = ready(), n = state.cls ? state.cls.students.length : 0, d = doneCount();
     $('scanNeed').hidden = ok; $('btnCam').disabled = $('btnPick').disabled = !ok;
     $('progTxt').textContent = d + '/' + n; $('progBar').style.width = (n ? 100 * d / n : 0) + '%';
+    var mine = localCount(), unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
+    $('sendNote').hidden = !(state.remote && mine);
+    if (state.remote && mine) $('sendNote').textContent = unsent ? 'Còn ' + unsent + ' bài chưa gửi về máy tính. Bài sẽ tự gửi khi nối lại.' : 'Đã gửi về máy tính ' + mine + '/' + mine + ' bài chấm trên máy này.';
     var box = $('recent'); box.textContent = '';
     var list = lastSaved.filter(function (s) { return state.results[s]; });
     $('recent').hidden = $('recentH').hidden = !list.length;
@@ -244,7 +261,7 @@
     var sel = $('rvStu'); sel.textContent = '';
     sel.appendChild(el('option', { value: '', text: 'Chọn học sinh' }));
     state.cls.students.forEach(function (s) {
-      var taken = state.results[s.stt] && s.stt !== cur.orig;
+      var taken = (state.results[s.stt] && s.stt !== cur.orig) || elsewhere(s.stt);
       sel.appendChild(el('option', { value: String(s.stt), text: s.stt + '. ' + s.name + (taken ? ' (đã chấm)' : '') }));
     });
     sel.value = cur.res.stt === null ? '' : String(cur.res.stt);
@@ -277,7 +294,7 @@
     $('rvParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · I: ' + g.n1 + '/' + k.n1 + ' · II: ' + g.n2 + ' ý · III: ' + g.n3 + '/' + k.n3 : 'Chưa có mã đề nên chưa tính điểm';
     var box = $('rvFlags'); box.textContent = '';
     if (res.stt === null) box.appendChild(el('div', { className: 'alert', text: 'Số báo danh không khớp học sinh nào trong lớp. Nhìn phần họ tên ở trên rồi chọn học sinh.' }));
-    else if (state.results[res.stt] && res.stt !== cur.orig) box.appendChild(el('div', { className: 'alert', text: 'Học sinh này đã có bài chấm. Lưu sẽ thay bài cũ.' }));
+    else if ((state.results[res.stt] && res.stt !== cur.orig) || elsewhere(res.stt)) box.appendChild(el('div', { className: 'alert', text: 'Học sinh này đã có bài chấm. Lưu sẽ thay bài cũ.' }));
     if (!keyOf(res)) box.appendChild(el('div', { className: 'alert', text: 'Mã đề tô trên phiếu không có trong file đáp án. Hãy chọn mã đề.' }));
     relevantFlags(res).forEach(function (f) { box.appendChild(el('div', { className: 'alert', text: flagText(f) })); });
     if (cur.url) drawShot($('rvShot'), cur.url, res);
@@ -324,11 +341,11 @@
     if (res.stt === null) return toast('Hãy chọn học sinh.');
     if (!keyOf(res)) return toast('Hãy chọn mã đề.');
     var go = function () {
-      if (cur.orig !== null && cur.orig !== res.stt) { delete state.results[cur.orig]; delete imgs[cur.orig]; idbDo('readwrite', function (st) { st.delete(String(cur.orig)); }); }
+      if (cur.orig !== null && cur.orig !== res.stt) { delete state.results[cur.orig]; delete imgs[cur.orig]; idbDo('readwrite', function (st) { st.delete(String(cur.orig)); }); linkSend({ t: 'delete', stt: cur.orig }); }
       var url = cur.url; commit(res, url); cur = null; $('review').hidden = true;
       if (next && !queue.length) $('fCam').click(); else pump();
     };
-    if (state.results[res.stt] && res.stt !== cur.orig) ask('Em ' + student(res.stt).name + ' đã có bài chấm. Thay bằng phiếu này?', 'Thay bài cũ').then(function (y) { if (y) go(); });
+    if ((state.results[res.stt] && res.stt !== cur.orig) || elsewhere(res.stt)) ask('Em ' + student(res.stt).name + ' đã có bài chấm. Thay bằng phiếu này?', 'Thay bài cũ').then(function (y) { if (y) go(); });
     else go();
   }
   function dropReview() {
@@ -337,6 +354,7 @@
     ask('Xoá bài chấm của em ' + (s ? s.name : '') + '?', 'Xoá').then(function (y) {
       if (!y) return;
       delete state.results[cur.orig]; delete imgs[cur.orig]; idbDo('readwrite', function (st) { st.delete(String(cur.orig)); });
+      linkSend({ t: 'delete', stt: cur.orig });
       persist(); renderAll(); closeReview();
     });
   }
@@ -356,13 +374,13 @@
       var cells = [el('td', { className: 'num', text: String(s.stt) }),
         el('td', { className: 'l nm' }, [name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
       if (r) cells.push(el('td', { className: 'num', text: r.made }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
-      else cells.push(el('td', { colSpan: 4 }, [el('span', { className: 'pill idle', text: 'chưa chấm' })]));
+      else cells.push(el('td', { colSpan: 4 }, [el('span', { className: 'pill ' + (elsewhere(s.stt) ? 'good' : 'idle'), text: elsewhere(s.stt) ? 'máy khác đã chấm' : 'chưa chấm' })]));
       tb.appendChild(el('tr', null, cells));
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 10) / 10) : '–'; $('sCol').textContent = col ? col.label : '–';
-    $('btnSave').disabled = $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); $('btnReset').disabled = !d;
+    $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
     var name = c ? c.fileName : '';
-    $('saveNote').textContent = !c ? '' : (window.claude && window.claude.use && !/\.xlsx$/i.test(name))
+    $('saveNote').textContent = !c ? '' : state.remote ? 'Máy này đang ghép với máy tính: file sổ điểm nằm trên máy tính, thầy cô bấm lưu điểm ở máy tính.' : (window.claude && window.claude.use && !/\.xlsx$/i.test(name))
       ? 'File lưu ra là chính file ' + name + ' đã có thêm điểm, đặt trong một file .zip (ứng dụng Claude chưa cho tải thẳng đuôi .xls). Bấm vào file .zip trong ứng dụng Tệp để lấy file sổ điểm.'
       : 'File lưu ra là chính file ' + name + ' đã có thêm điểm ở cột ' + (col ? col.label : '') + '.' + (IOS ? ' Khi bảng chia sẻ hiện ra, chọn "Lưu vào Tệp" hoặc gửi qua Zalo, thư.' : '');
   }
@@ -396,6 +414,7 @@
   function saveGradebook() {
     var edits = [];
     state.cls.students.forEach(function (s) { var r = state.results[s.stt], t = r ? total(r) : null; if (t !== null) edits.push({ r: s.r, c: state.col, v: t }); });
+    if (state.remote) return toast('File sổ điểm nằm trên máy tính. Hãy bấm lưu điểm ở máy tính.');
     if (!edits.length) return toast('Chưa có điểm nào để lưu.');
     var out;
     try { out = XlsTool.writeScores(fromB64(state.cls.b64), edits, (state.cls.fileName.split('.').pop() || '').toLowerCase()); }
@@ -429,9 +448,200 @@
     catch (e) { toast('Máy không cho sao chép ở màn hình này.'); }
   }
   function resetResults() {
-    ask('Xoá toàn bộ ' + doneCount() + ' bài đã chấm của lớp này? Sổ điểm và đáp án vẫn giữ.', 'Xoá kết quả').then(function (y) {
-      if (!y) return; state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
+    ask('Xoá toàn bộ ' + localCount() + ' bài đã chấm' + (state.remote ? ' trên máy này' : ' của lớp này') + '? Sổ điểm và đáp án vẫn giữ.', 'Xoá kết quả').then(function (y) {
+      if (!y) return; Object.keys(state.results).forEach(function (k) { linkSend({ t: 'delete', stt: Number(k) }); }); state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
     });
+  }
+
+  /* ---------- ghép hai máy ----------
+     Máy nạp dữ liệu (thường là máy tính) mở một "phòng" với mã ghép ngẫu nhiên. Máy chụp (điện thoại) nối vào bằng mã đó.
+     Hai máy nối trực tiếp với nhau qua WebRTC (thư viện PeerJS), kênh truyền được mã hoá. Máy chủ PeerJS chỉ dùng để hai máy tìm thấy nhau.
+     Máy chụp nhận danh sách lớp, đáp án, thang điểm; chấm tại chỗ; gửi từng bài về máy nạp dữ liệu. File sổ điểm không rời máy nạp dữ liệu. */
+  var CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function randCode(n) { var a = new Uint8Array(n), s = ''; crypto.getRandomValues(a); for (var i = 0; i < n; i++) s += CODE_CH[a[i] % 32]; return s; }
+  function peerOpts() { return window.CTN_PEER || {}; }
+  function deviceName() { return IOS ? 'iPhone hoặc iPad' : /Android/.test(navigator.userAgent) ? 'điện thoại Android' : 'máy tính'; }
+  function kill(p) { try { if (p) p.destroy(); } catch (e) {} }
+
+  // --- máy nạp dữ liệu ---
+  function pairStart() {
+    if (!ready()) return toast('Hãy nạp sổ điểm, chọn cột điểm và nạp đáp án trước.');
+    if (!state.pair) state.pair = { code: randCode(10), allowed: [] };
+    state.pair.on = true; persist(); pairOpen(0); renderPair();
+    try { $('pairCard').scrollIntoView({ block: 'start' }); } catch (e) {}
+  }
+  function pairStop() { kill(pair.peer); pair.peer = null; pair.conns = []; pair.status = 'off'; state.pair = null; persist(); renderPair(); }
+  function pairOpen(tries) {
+    kill(pair.peer); pair.conns = []; pair.status = 'opening'; lastSig = lastDone = '';
+    var p = pair.peer = new Peer('ctn-' + state.pair.code, peerOpts());
+    p.on('open', function () { if (pair.peer === p) { pair.status = 'on'; renderPair(); } });
+    p.on('connection', function (c) { if (pair.peer === p) hostConn(c); });
+    p.on('disconnected', function () { if (pair.peer === p && !p.destroyed) setTimeout(function () { try { if (pair.peer === p && !p.destroyed) p.reconnect(); } catch (e) {} }, 2000); });
+    p.on('error', function (e) {
+      if (pair.peer !== p || e.type === 'peer-unavailable') return;
+      if (e.type === 'unavailable-id' && tries < 6) { setTimeout(function () { if (pair.peer === p && state.pair && state.pair.on) pairOpen(tries + 1); }, 2500); return; }
+      if (pair.status === 'opening') { pair.status = 'error'; pair.err = e.type || ''; renderPair(); }
+    });
+    renderPair();
+  }
+  function setupMsg() {
+    var col = colOf();
+    return { t: 'setup', sid: state.cls.fileName + '|' + state.col + '|' + state.cls.students.length, lop: state.cls.lop, col: col ? col.label : '',
+      students: state.cls.students.map(function (s) { return { stt: s.stt, name: s.name }; }), key: state.key, pts: state.pts,
+      done: Object.keys(state.results).map(Number) };
+  }
+  function cleanRes(x) {                 // chỉ nhận đúng các trường của một bài chấm
+    var st = student(Number(x && x.stt)); if (!st) return null;
+    function s(v, n) { return String(v == null ? '' : v).slice(0, n); }
+    var r = { stt: st.stt, sbd: s(x.sbd, 12), made: s(x.made, 8), p1: [], p2: [], p3: [], flags: [], tl: (typeof x.tl === 'number' && x.tl >= 0 && x.tl <= 100) ? x.tl : null, t: Date.now(), from: 'phone' }, i, j;
+    for (i = 0; i < 40; i++) r.p1.push(s(x.p1 && x.p1[i], 1));
+    for (i = 0; i < 8; i++) { r.p2.push([]); for (j = 0; j < 4; j++) r.p2[i].push(s(x.p2 && x.p2[i] && x.p2[i][j], 1)); }
+    for (i = 0; i < 6; i++) r.p3.push(s(x.p3 && x.p3[i], 6));
+    (Array.isArray(x.flags) ? x.flags : []).slice(0, 200).forEach(function (f) { if (f && typeof f === 'object') r.flags.push({ part: s(f.part, 4), q: f.q | 0, sub: f.sub == null ? null : f.sub | 0, kind: s(f.kind, 8) }); });
+    if (x.edited) r.edited = true;
+    return r;
+  }
+  function hostConn(c) {
+    c.on('data', function (m) {
+      if (!m || typeof m !== 'object' || !state.pair || !state.pair.on) return;
+      if (m.t === 'hello') {
+        var dev = String(m.dev || '').slice(0, 32), admit = function () {
+          if (!state.pair || !ready()) return;
+          c._ok = true; if (state.pair.allowed.indexOf(dev) < 0) { state.pair.allowed.push(dev); persist(); }
+          if (pair.conns.indexOf(c) < 0) pair.conns.push(c);
+          try { c.send(setupMsg()); } catch (e) {} renderPair();
+        };
+        if (dev && state.pair.allowed.indexOf(dev) >= 0) admit();
+        else ask('Một ' + String(m.name || 'thiết bị').slice(0, 30) + ' muốn ghép để chấm' + (state.cls.lop ? ' lớp ' + state.cls.lop : '') + '. Máy đó sẽ nhận danh sách lớp và đáp án. Cho phép?', 'Cho phép')
+          .then(function (y) { if (y) admit(); else { try { c.send({ t: 'denied' }); } catch (e) {} setTimeout(function () { try { c.close(); } catch (e) {} }, 400); } });
+        return;
+      }
+      if (!c._ok) return;
+      if (m.t === 'result') {
+        var r = cleanRes(m.res); if (!r) return;
+        state.results[r.stt] = r; lastSaved = [r.stt].concat(lastSaved.filter(function (s) { return s !== r.stt; })).slice(0, 6);
+        persist(); try { c.send({ t: 'ack', stt: r.stt }); } catch (e) {} renderAll();
+      } else if (m.t === 'img') {
+        var stt = Number(m.stt);
+        if (student(stt) && typeof m.url === 'string' && m.url.indexOf('data:image/jpeg;base64,') === 0 && m.url.length < 900000) { imgs[stt] = m.url; idbDo('readwrite', function (st) { st.put(m.url, String(stt)); }); }
+      } else if (m.t === 'delete') {
+        var d = Number(m.stt);
+        if (state.results[d] && state.results[d].from === 'phone') { delete state.results[d]; delete imgs[d]; idbDo('readwrite', function (st) { st.delete(String(d)); }); persist(); renderAll(); }
+      }
+    });
+    c.on('close', function () { var i = pair.conns.indexOf(c); if (i >= 0) pair.conns.splice(i, 1); renderPair(); });
+    c.on('error', function () {});
+  }
+  var lastSig = '', lastDone = '';
+  function pairCast(m) { pair.conns.forEach(function (c) { try { if (c.open) c.send(m); } catch (e) {} }); }
+  function pairSync() {                 // báo cho các máy chụp khi thiết lập hoặc danh sách bài đã chấm thay đổi
+    if (!state.pair || !state.pair.on || !ready()) return;
+    var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys]), dn = JSON.stringify(sm.done);
+    if (sig !== lastSig) { lastSig = sig; lastDone = dn; pairCast(sm); }
+    else if (dn !== lastDone) { lastDone = dn; pairCast({ t: 'done', done: sm.done }); }
+  }
+
+  // --- máy chụp phiếu ---
+  function linkJoin(code) {
+    code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length < 8) return toast('Mã ghép chưa đúng. Mã có 10 ký tự, hiện trên máy tính.');
+    if (!CAN_PAIR) return toast('Máy này chưa ghép được: thiếu thư viện kết nối hoặc trình duyệt không hỗ trợ.');
+    var go = function () {
+      kill(pair.peer); pair.peer = null; pair.conns = []; state.pair = null;
+      if (!state.dev) state.dev = randCode(16);
+      state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.results = {}; imgs = {}; lastSaved = [];
+      idbDo('readwrite', function (st) { st.clear(); });
+      persist(); renderAll(); setTab('setup'); linkOpen();
+    };
+    if (state.remote && state.remote.code === code) { linkOpen(); return; }
+    if (localCount()) ask('Ghép với máy tính sẽ xoá lớp và các bài đang chấm trên máy này. Tiếp tục?', 'Ghép').then(function (y) { if (y) go(); });
+    else go();
+  }
+  function linkStop() {
+    var unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
+    var go = function () {
+      clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
+      state.remote = null; state.cls = null; state.key = null; state.col = null; state.results = {}; imgs = {}; lastSaved = [];
+      idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
+    };
+    if (unsent) ask('Còn ' + unsent + ' bài chưa gửi về máy tính. Ngắt ghép sẽ mất các bài này. Vẫn ngắt?', 'Ngắt ghép').then(function (y) { if (y) go(); });
+    else go();
+  }
+  function linkOpen() {
+    clearTimeout(link.timer); kill(link.peer); link.conn = null; link.status = 'connecting'; renderPair();
+    var p = link.peer = new Peer('ctn-p-' + randCode(12), peerOpts());
+    p.on('open', function () {
+      if (link.peer !== p || !state.remote) return;
+      var c = link.conn = p.connect('ctn-' + state.remote.code, { reliable: true });
+      c.on('open', function () { if (link.conn !== c) return; link.status = 'waiting'; renderPair(); try { c.send({ t: 'hello', dev: state.dev, name: deviceName() }); } catch (e) {} });
+      c.on('data', function (m) { if (link.conn === c) linkData(m); });
+      c.on('close', function () { if (link.conn === c) linkRetry(); });
+      c.on('error', function () { if (link.conn === c) linkRetry(); });
+    });
+    p.on('disconnected', function () { if (link.peer === p && !p.destroyed) setTimeout(function () { try { if (link.peer === p && !p.destroyed) p.reconnect(); } catch (e) {} }, 2000); });
+    p.on('error', function () { if (link.peer === p && link.status !== 'on') linkRetry(); });
+  }
+  function linkRetry() {
+    if (!state.remote) return;
+    link.status = 'lost'; renderPair(); renderScan(); clearTimeout(link.timer);
+    link.timer = setTimeout(function () { if (state.remote) linkOpen(); }, 4000);
+  }
+  function linkData(m) {
+    if (!m || typeof m !== 'object' || !state.remote) return;
+    if (m.t === 'setup') {
+      var same = state.remote.sid === m.sid, r = state.remote;
+      r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || [];
+      state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
+        students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name }; }) };
+      state.col = 0; state.key = m.key; state.pts = m.pts;
+      if (!same) { state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); }
+      link.status = 'on'; persist(); renderAll(); linkFlush();
+    } else if (m.t === 'ack') {
+      var a = state.results[m.stt]; if (a) { a.sent = true; persist(); renderScan(); }
+    } else if (m.t === 'done') {
+      state.remote.done = m.done || [];
+      Object.keys(state.results).forEach(function (k) {       // bài đã gửi mà máy tính không còn giữ: máy tính đã xoá
+        if (state.results[k].sent && state.remote.done.indexOf(Number(k)) < 0) { delete state.results[k]; delete imgs[k]; idbDo('readwrite', function (st) { st.delete(String(k)); }); }
+      });
+      persist(); renderAll();
+    } else if (m.t === 'denied') {
+      clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
+      state.remote = null; persist(); renderAll(); toast('Máy tính đã từ chối ghép.', 5000);
+    }
+  }
+  function linkSend(m) { if (state.remote && link.status === 'on' && link.conn && link.conn.open) { try { link.conn.send(m); } catch (e) {} } }
+  function linkFlush() {                // gửi các bài chưa gửi (kèm ảnh phiếu) về máy nạp dữ liệu
+    if (!state.remote) return;
+    if (link.status !== 'on' || !link.conn || !link.conn.open) { renderScan(); return; }
+    var c = link.conn;
+    Object.keys(state.results).forEach(function (k) {
+      var r = state.results[k]; if (r.sent) return;
+      try { c.send({ t: 'result', res: r }); } catch (e) { return; }
+      var push = function (u) { if (u && c.open) { try { c.send({ t: 'img', stt: r.stt, url: u }); } catch (e) {} } };
+      if (imgs[k]) push(imgs[k]); else idbGet(String(k)).then(push);
+    });
+  }
+  function renderPair() {
+    var card = $('pairCard'); card.hidden = !CAN_PAIR && !state.remote;
+    if (card.hidden) return;
+    var host = !!(state.pair && state.pair.on), rm = !!state.remote;
+    $('pairIdle').hidden = $('pairNote').hidden = host || rm; $('pairHost').hidden = !host || rm; $('pairRemote').hidden = !rm;
+    $('btnPairHost').disabled = !ready();
+    if (host && !rm) {
+      var code = state.pair.code, img = $('pairQr');
+      if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
+      $('pairCode').textContent = 'Mã ghép: ' + code.slice(0, 5) + ' ' + code.slice(5);
+      var n = pair.conns.length;
+      $('pairStatus').textContent = pair.status === 'opening' ? 'Đang mở kết nối…'
+        : pair.status === 'error' ? 'Không mở được kết nối ghép' + (pair.err ? ' (' + pair.err + ')' : '') + '. Kiểm tra mạng, bấm Dừng ghép rồi thử lại.'
+        : n ? 'Đã ghép ' + n + ' máy chụp. Bài chấm xong tự hiện ở thẻ Bảng điểm.' : 'Sẵn sàng. Chưa có máy nào ghép.';
+    }
+    if (rm) {
+      var r = state.remote;
+      $('linkInfo').textContent = state.cls ? 'Đang ghép với máy tính: ' + (r.lop ? 'lớp ' + r.lop + ' · ' : '') + 'cột ' + r.col + ' · ' + state.cls.students.length + ' học sinh' : 'Đang ghép với máy tính bằng mã ' + r.code;
+      var st = { on: ['good', 'Đã kết nối'], connecting: ['idle', 'Đang kết nối…'], waiting: ['warn', 'Chờ máy tính bấm Cho phép'], lost: ['warn', 'Mất kết nối, đang nối lại…'] }[link.status] || ['idle', 'Chưa kết nối'];
+      $('linkPill').className = 'pill ' + st[0]; $('linkPill').textContent = st[1];
+    }
   }
 
   /* ---------- khung chung ---------- */
@@ -442,8 +652,8 @@
   }
   function renderAll() {
     var col = colOf();
-    $('ctx').textContent = state.cls ? [(state.cls.lop ? 'Lớp ' + state.cls.lop : 'Đã nạp lớp'), col ? col.label : null, doneCount() + '/' + state.cls.students.length].filter(Boolean).join(' · ') : 'Chưa nạp lớp';
-    renderSetup(); renderScan(); renderTable();
+    $('ctx').textContent = state.cls ? [(state.cls.lop ? 'Lớp ' + state.cls.lop : 'Đã nạp lớp'), col ? col.label : null, doneCount() + '/' + state.cls.students.length].filter(Boolean).join(' · ') : state.remote ? 'Đang ghép với máy tính' : 'Chưa nạp lớp';
+    renderSetup(); renderScan(); renderTable(); pairSync();
   }
   function boot(data) {
     var saved = null;
@@ -453,6 +663,12 @@
     if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {};
     renderAll(); setTab(state.tab || 'setup');
     idbOpen();
+    if (CAN_PAIR) {
+      var m = /^#ghep=([A-Za-z0-9]{8,16})$/.exec(location.hash || '');
+      if (m) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} linkJoin(m[1]); }
+      else if (state.remote) linkOpen();
+      else if (state.pair && state.pair.on && ready()) pairOpen(0);
+    }
   }
 
   $('fCls').addEventListener('change', function (e) { if (e.target.files[0]) onClassFile(e.target.files[0]); e.target.value = ''; });
@@ -478,6 +694,11 @@
   $('btnDetail').addEventListener('click', saveDetail);
   $('btnCopy').addEventListener('click', copyScores);
   $('btnReset').addEventListener('click', resetResults);
+  $('btnPairHost').addEventListener('click', pairStart);
+  $('btnPairStop').addEventListener('click', pairStop);
+  $('btnPairJoin').addEventListener('click', function () { $('pairJoinBox').hidden = $('btnPairGo').hidden = false; $('pairCodeIn').focus(); });
+  $('btnPairGo').addEventListener('click', function () { linkJoin($('pairCodeIn').value); });
+  $('btnLinkStop').addEventListener('click', linkStop);
 
   // chạy độc lập qua https: đăng ký bộ nhớ đệm để mở được app khi mất mạng
   if (!window.claude && location.protocol === 'https:' && 'serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }

@@ -76,6 +76,8 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .note{font-size:13px;color:var(--muted)}
 .alert{border-radius:10px;padding:10px 12px;font-size:14px;background:var(--warn-bg);color:var(--warn)}
 .alert.bad{background:var(--bad-bg);color:var(--bad)}
+.qr{align-self:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.qr img{display:block;width:220px;height:220px;image-rendering:pixelated}
 </style>
 <section id="tab-setup" class="wrap">
   <div class="alert bad" id="libErr" hidden>Chưa tải được thư viện đọc Excel. Hãy kiểm tra mạng rồi mở lại trang.</div>
@@ -111,7 +113,30 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <p class="state num" id="ptMax">Điểm trắc nghiệm tối đa: chưa có đáp án</p>
     <p class="note">Điểm tự luận nhập ở thẻ Bảng điểm. Điểm ghi vào sổ = trắc nghiệm + tự luận, làm tròn đến một chữ số thập phân.</p>
   </div>
-  <p class="note">Trên phiếu, học sinh tô số báo danh bằng số thứ tự của mình trong sổ điểm (ví dụ thứ tự 7 thì tô 07). Tô sai hoặc quên tô, thầy cô vẫn chọn được tên khi chấm.</p>
+  <div class="step" id="pairCard" hidden>
+    <header><h2>Ghép hai máy</h2></header>
+    <p class="note" id="pairNote">Nạp dữ liệu ở máy tính, chụp phiếu bằng điện thoại. Bài chấm trên điện thoại tự gửi về máy tính. Cả hai máy cần có mạng.</p>
+    <div class="acts" id="pairIdle">
+      <button class="btn" id="btnPairHost" disabled>Máy này nạp dữ liệu: hiện mã ghép</button>
+      <button class="btn" id="btnPairJoin">Máy này chỉ chụp phiếu: nhập mã ghép</button>
+      <div class="field" id="pairJoinBox" hidden><label for="pairCodeIn">Mã ghép</label><input id="pairCodeIn" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="10 ký tự hiện trên máy tính"></div>
+      <button class="btn primary" id="btnPairGo" hidden>Ghép</button>
+    </div>
+    <div class="acts" id="pairHost" hidden>
+      <div class="qr"><img id="pairQr" alt="Mã QR để ghép điện thoại" width="220" height="220"></div>
+      <p class="state num" id="pairCode"></p>
+      <p class="note">Trên điện thoại: mở Camera và quét mã này. Hoặc mở app, bấm "Máy này chỉ chụp phiếu" rồi nhập mã ghép. Giữ trang này mở trên máy tính trong lúc chấm.</p>
+      <p class="state" id="pairStatus"></p>
+      <button class="btn danger" id="btnPairStop">Dừng ghép</button>
+    </div>
+    <div class="acts" id="pairRemote" hidden>
+      <p class="state" id="linkInfo"></p>
+      <p><span class="pill idle" id="linkPill"></span></p>
+      <p class="note">Sổ điểm và đáp án lấy từ máy tính. Mất mạng vẫn chấm được, bài sẽ tự gửi khi nối lại.</p>
+      <button class="btn danger" id="btnLinkStop">Ngắt ghép</button>
+    </div>
+  </div>
+  <p class="note" id="sbdNote">Trên phiếu, học sinh tô số báo danh bằng số thứ tự của mình trong sổ điểm (ví dụ thứ tự 7 thì tô 07). Tô sai hoặc quên tô, thầy cô vẫn chọn được tên khi chấm.</p>
   <button class="btn primary big" id="btnStart" disabled>Bắt đầu chấm</button>
 </section>
 
@@ -132,6 +157,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 <section id="tab-scan" class="wrap" hidden>
   <div class="alert" id="scanNeed" hidden>Hãy hoàn tất 3 bước đầu ở thẻ Thiết lập trước khi chấm.</div>
   <div class="prog"><b class="num" id="progTxt">0/0</b><div class="bar"><i id="progBar"></i></div><span class="muted">đã chấm</span></div>
+  <p class="note" id="sendNote" hidden></p>
   <button class="btn primary big" id="btnCam">Chụp phiếu</button>
   <div class="two"><button class="btn" id="btnPick">Chọn ảnh có sẵn</button><button class="btn" id="btnTips">Cách chụp cho rõ</button></div>
   <input class="vh" type="file" id="fCam" accept="image/*" capture="environment">
@@ -249,6 +275,8 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="toast" id="toast" hidden role="status"></div>
 
 <script src="xlsx.full.min.js"></script>
+<script src="peerjs.min.js"></script>
+<script src="qrcode.js"></script>
 <script src="omr.js"></script>
 <script src="xls.js"></script>
 <script src="app.js"></script>
