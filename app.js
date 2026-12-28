@@ -157,7 +157,7 @@
     var kind = { multi: 'tô nhiều ô', faint: 'tô kín nhưng mờ, đã lấy ô đậm nhất', erased: 'có vết tẩy, đã lấy ô đậm hơn' }[f.kind] || f.kind;
     if (f.kind === 'partial') {
       var o = f.part === 'p1' ? ' ' + 'ABCD'[f.which] : f.part === 'p2' ? ' ' + ['Đúng', 'Sai'][f.which] : '';
-      kind = 'ô' + (f.which === undefined ? '' : o) + ' có nét bút nhưng chưa tô kín, không tính là đã tô';
+      kind = 'ô' + (f.which === undefined ? '' : o) + ' tô chưa kín, vẫn tính là đã tô. Thầy cô xem lại ảnh';
     }
     if (f.part === 'sbd') return 'Số báo danh, cột ' + (f.q + 1) + ': ' + kind;
     if (f.part === 'made') return 'Mã đề, cột ' + (f.q + 1) + ': ' + kind;
@@ -251,25 +251,52 @@
     state.cls.students = k.parts[pi].students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; });
   }
   function wipeWork() { state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbClearImgs(); }
-  function openClass(bookId, lop) {
+  // keepLabel: tên môn đang chấm, để lớp mới chọn sẵn đúng môn đó; sameBook: cùng một file (cùng khối) thì đáp án đang nạp vẫn dùng được
+  function openClass(bookId, lop, keepLabel, sameBook) {
     var b = bookOf(bookId); if (!b) return;
     state.cls = { kind: 'chung', bookId: bookId, fileName: b.fileName, b64: null, lop: lop, isXls: false, columns: [], students: [] };
-    wipeWork(); refreshBookClass(); persist(); renderAll();
+    wipeWork(); refreshBookClass();
+    var col = keepLabel ? state.cls.columns.filter(function (c) { return c.label === keepLabel; })[0] : null;
+    if (col) { state.col = colKey(col); refreshBookClass(); }
+    persist(); renderAll();
+    if (!col) return;
+    if (state.key && sameBook) { setTab('scan'); toast('Đang chấm lớp ' + lop + ' · ' + col.label + '. Đáp án giữ nguyên.', 5000); }
+    else { setTab('setup'); toast('Đã chuyển sang lớp ' + lop + ' · ' + col.label + '. Lớp này ở file khác: thầy cô nạp đáp án của khối này ở bước 3 rồi bấm Bắt đầu chấm.', 8000); try { $('st3').scrollIntoView({ block: 'start' }); } catch (e) {} }
   }
-  function pickClass(bookId, lop) {
+  function pickClass(bookId, lop, keep) {
     if (isBook() && state.cls.bookId === bookId && state.cls.lop === lop) return;
+    var c0 = colOf(), keepLabel = keep && isBook() && c0 ? c0.label : null, sameBook = isBook() && state.cls.bookId === bookId;
     var n = localCount() + (state.pend ? state.pend.length : 0);
-    if (!n) return openClass(bookId, lop);
-    var cur0 = state.cls, keep = isBook() && colOf() && localCount(), pd = state.pend.length ? ' ' + state.pend.length + ' phiếu chờ xem lại sẽ bị bỏ.' : '', msg = keep
+    if (!n) return openClass(bookId, lop, keepLabel, sameBook);
+    var cur0 = state.cls, keepSc = isBook() && colOf() && localCount(), pd = state.pend.length ? ' ' + state.pend.length + ' phiếu chờ xem lại sẽ bị bỏ.' : '', msg = keepSc
       ? 'Đổi sang lớp ' + lop + '? Điểm lớp ' + cur0.lop + ' (' + localCount() + ' bài) sẽ được ghi vào file sổ điểm giữ trong app, ảnh các bài được cất vào mục "Ảnh đã lưu trong app" ở thẻ Bảng điểm.' + pd
       : 'Đổi sang lớp ' + lop + ' sẽ xoá kết quả đang chấm' + (cur0 && cur0.lop ? ' của lớp ' + cur0.lop : '') + ' (ảnh các bài vẫn được cất trong app). Thầy cô đã lưu file điểm chưa?' + pd;
     ask(msg, 'Đổi lớp').then(function (y) {
       if (!y) return;
-      var go = function () { leaveWork(function () { openClass(bookId, lop); }); };
-      if (keep) bookWrite().then(go, function (e) { toast((e && e.message) || 'Chưa ghi được điểm vào file, nên chưa đổi lớp.', 6000); });
+      var go = function () { leaveWork(function () { openClass(bookId, lop, keepLabel, sameBook); }); };
+      if (keepSc) bookWrite().then(go, function (e) { toast((e && e.message) || 'Chưa ghi được điểm vào file, nên chưa đổi lớp.', 6000); });
       else go();
     });
   }
+  // Bảng chọn lớp để chấm tiếp (mở từ thẻ Chấm bài, Bảng điểm)
+  function clsOpen() {
+    var books = state.books || [];
+    if (state.remote) return toast('Máy này đang ghép với máy tính: đổi lớp ở máy tính.');
+    if (!books.length) { goHome(); return toast('Chọn file sổ điểm của lớp tiếp theo ở bước 1.', 5000); }
+    var box = $('clsList'), c = state.cls, col = colOf(); box.textContent = '';
+    books.forEach(function (bk) {
+      var row = el('div', { className: 'chips', role: 'group', 'aria-label': 'Các lớp trong file ' + bk.fileName }); box.appendChild(row);
+      bk.classes.forEach(function (k) {
+        var on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop), done = 0;
+        if (col && c && c.kind === 'chung') k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
+        row.appendChild(el('button', { className: 'chip', type: 'button', 'aria-pressed': String(on), disabled: on, on: { click: function () { $('clsPanel').hidden = true; pickClass(bk.id, k.lop, true); } } },
+          [el('b', { text: k.lop }), el('small', { text: on ? 'đang chấm' : (done ? done + ' điểm' : k.parts[0].students.length + ' HS') })]));
+      });
+    });
+    $('clsNote').textContent = (c && c.kind === 'chung' && col ? 'Đang chấm lớp ' + c.lop + ' · ' + col.label + '. ' : '') + 'Chọn lớp chấm tiếp: app ghi điểm lớp đang chấm vào file, cất ảnh, rồi mở lớp mới với đúng môn này. Lớp cùng khối thì đáp án giữ nguyên.';
+    $('clsPanel').hidden = false;
+  }
+  function goHome() { $('clsPanel').hidden = true; setTab('setup'); $('main').scrollTop = 0; }
   function pickCol(col) {
     var go = function () { state.col = colKey(col); if (isBook()) refreshBookClass(); persist(); renderAll(); };
     var cc = colOf(), n = localCount();
@@ -359,14 +386,14 @@
     var r = OMR.process(OMR.grayFromRGBA(cx.getImageData(0, 0, w, h).data, w, h), w, h), crop = null;
     if (!r.ok) return r;
     if (aiConf()) { try { crop = nameCrop(im, w0 / w, w0, h0, r); } catch (e) {} }
-    // ảnh phiếu đã nắn thẳng, làm phẳng sáng: thu nhỏ còn 1000 px ngang để lưu
+    // ảnh phiếu đã nắn thẳng, làm phẳng sáng: thu nhỏ còn 1240 px ngang để lưu (đủ rõ để xem lại từng ô tô)
     var rc = document.createElement('canvas'); rc.width = r.rect.w; rc.height = r.rect.h;
     var id = rc.getContext('2d').createImageData(r.rect.w, r.rect.h), d = id.data, g = r.rect.data;
     for (var i = 0, j = 0; i < g.length; i++, j += 4) { d[j] = d[j + 1] = d[j + 2] = g[i]; d[j + 3] = 255; }
     rc.getContext('2d').putImageData(id, 0, 0);
-    var oc = document.createElement('canvas'); oc.width = 1000; oc.height = Math.round(1000 * r.rect.h / r.rect.w);
+    var oc = document.createElement('canvas'); oc.width = 1240; oc.height = Math.round(1240 * r.rect.h / r.rect.w);
     oc.getContext('2d').drawImage(rc, 0, 0, oc.width, oc.height);
-    return { ok: true, read: r, url: oc.toDataURL('image/jpeg', 0.72), crop: crop };
+    return { ok: true, read: r, url: oc.toDataURL('image/jpeg', 0.8), crop: crop };
   }
   function buildResult(read) {
     var sbd = read.sbd.text, stt = null, near = false;
@@ -689,12 +716,18 @@
     var key = keyOf(res); if (!key) return;
     var GOOD = '#16a34a', BAD = '#dc2626', AMB = '#d97706', R = T.R * k * 1.5;
     cx.lineWidth = Math.max(2, 1.4 * k);
-    function ring(x, y, col) { cx.beginPath(); cx.arc(x * k, y * k, R, 0, 6.2832); cx.strokeStyle = col; cx.stroke(); }
-    function dot(x, y) { cx.beginPath(); cx.arc(x * k, y * k, T.R * k * 0.5, 0, 6.2832); cx.fillStyle = GOOD; cx.fill(); }
+    // Không vẽ gì đè vào trong ô: ảnh này dùng làm bằng chứng về bài làm lúc chấm, phải thấy rõ ô nào đã tô, ô nào còn trống.
+    // Vòng liền quanh ô học sinh tô (xanh: đúng, đỏ: sai); vòng xanh đứt nét quanh ô đáp án đúng mà học sinh không tô.
+    function ring(x, y, col, dash) {
+      cx.beginPath(); cx.arc(x * k, y * k, R, 0, 6.2832); cx.strokeStyle = col;
+      if (cx.setLineDash) cx.setLineDash(dash ? [R * 0.55, R * 0.5] : []);
+      cx.stroke(); if (cx.setLineDash) cx.setLineDash([]);
+    }
+    function dot(x, y) { ring(x, y, GOOD, true); }
     function bar(x, y) { cx.fillStyle = AMB; cx.fillRect((x - 16) * k, (y - 2.5) * k, 5 * k, 5 * k); }
     var i, j;
     for (i = 0; i < key.p1.length; i++) {
-      var b = (i / 10) | 0, y = T.p1Y[i % 10], a = res.p1[i], right = 'ABCD'.indexOf(key.p1[i]), xa = 'ABCD'.indexOf(a);
+      var b = (i / 10) | 0, y = T.p1Y[i % 10], a = res.p1[i], right = 'ABCD'.indexOf(key.p1[i]), xa = a ? 'ABCD'.indexOf(a) : -1;      // câu bỏ trống: không khoanh ô nào
       if (a === key.p1[i]) ring(T.p1X[b * 4 + xa], y, GOOD);
       else { if (xa >= 0) ring(T.p1X[b * 4 + xa], y, BAD); else bar(T.p1X[b * 4], y); dot(T.p1X[b * 4 + right], y); }
     }
@@ -820,7 +853,7 @@
   // Rời lớp / môn đang chấm: cất ảnh vào kho rồi mới làm tiếp. Nếu trình duyệt hết chỗ thì hỏi lại, không lặng lẽ bỏ ảnh.
   function leaveWork(then) {
     archiveCurrent().then(function (o) {
-      var t = archTotal(true), go = function () { then(); if (!o.n) { $('toast').hidden = true; return; } toast('Đã cất ' + o.n + ' ảnh vào app. App đang giữ ' + t.n + ' ảnh (' + mb(t.b) + ') chưa tải về: tải ở thẻ Bảng điểm.', 7000); };
+      var t = archTotal(true), go = function () { if (o.n) toast('Đã cất ' + o.n + ' ảnh vào app. App đang giữ ' + t.n + ' ảnh (' + mb(t.b) + ') chưa tải về: tải ở thẻ Bảng điểm.', 7000); else $('toast').hidden = true; then(); };
       if (!o.full) return go();
       ask('Trình duyệt không cho app lưu thêm ảnh nữa (hết chỗ), mới cất được ' + o.n + ' ảnh. Thầy cô nên bấm Không, tải ảnh lớp này về (thẻ Bảng điểm) rồi mới đổi. Vẫn đổi và bỏ các ảnh chưa cất?', 'Vẫn đổi').then(function (y) { if (y) go(); else { renderAll(); toast('Chưa đổi. Hãy tải ảnh ở thẻ Bảng điểm, rồi xoá bớt ảnh đã tải.', 7000); } });
     });
@@ -1620,6 +1653,7 @@
     var col = colOf();
     $('ctx').textContent = state.cls ? [(state.cls.lop ? 'Lớp ' + state.cls.lop : 'Đã nạp lớp'), col ? col.label : null, doneCount() + '/' + state.cls.students.length].filter(Boolean).join(' · ') : state.remote ? 'Đang ghép với máy tính' : 'Chưa nạp lớp';
     renderSetup(); renderScan(); renderTable(); renderArch(); pairSync();
+    ['btnNextCls', 'btnNextCls2', 'btnHome'].forEach(function (id) { if ($(id)) $(id).hidden = !!state.remote || !state.cls; });
   }
   function boot(data) {
     var saved = null;
@@ -1673,6 +1707,9 @@
   $('btnDetail').addEventListener('click', saveDetail);
   if ($('btnPics')) $('btnPics').addEventListener('click', savePics);
   $('btnCopy').addEventListener('click', copyScores);
+  ['btnNextCls', 'btnNextCls2'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', clsOpen); });
+  ['btnHome', 'clsHome'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', goHome); });
+  if ($('clsClose')) $('clsClose').addEventListener('click', function () { $('clsPanel').hidden = true; });
   if ($('btnClaudeOn')) { $('btnClaudeOn').addEventListener('click', claudeOn); $('btnClaudeOff').addEventListener('click', claudeOff); }
   if ($('btnSeq')) {
     $('btnSeq').addEventListener('click', seqOpen); $('seqClose').addEventListener('click', seqClose);
