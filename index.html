@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_010">
+<meta name="ctn-ver" content="v_011">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -160,6 +160,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .recent button{display:flex;align-items:center;gap:10px;padding:10px 14px;border:0;border-top:1px solid var(--line);background:none;text-align:left;cursor:pointer;min-height:44px}
 .recent button:first-child{border-top:0}
 .recent .nm{flex:1;overflow-wrap:anywhere}
+.recent .thumb{width:40px;height:auto;flex:none;border-radius:4px;border:1px solid var(--line);background:#fff}
 .recent .sc{font-weight:700}
 .tlbox{display:flex;flex-direction:column;gap:8px}
 .tllist{display:flex;flex-direction:column;gap:8px}
@@ -188,8 +189,9 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 #live.done .livestage{border-color:#22c55e}
 .livestage video,.livestage canvas{position:absolute;inset:0;width:100%;height:100%}
 .livestage video{object-fit:contain}
+#liveStill{object-fit:contain;background:#000}
 #liveFlash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .3s}
-#liveBig{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(21,128,61,.95);color:#fff;border-radius:18px;padding:18px 24px;font-size:28px;font-weight:700;line-height:1.25;text-align:center;pointer-events:none;width:max-content;max-width:88%}
+#liveBig{position:absolute;left:50%;top:auto;bottom:14px;transform:translateX(-50%);background:rgba(21,128,61,.95);color:#fff;border-radius:18px;padding:18px 24px;font-size:28px;font-weight:700;line-height:1.25;text-align:center;pointer-events:none;width:max-content;max-width:88%}
 .livebot{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 14px calc(12px + env(safe-area-inset-bottom))}
 #liveMsg{font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:10px 12px;background:#374151}
 #live.seen #liveMsg{background:#b45309}
@@ -198,8 +200,8 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .livelast.ok{color:#86efac}
 .liverow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px}
 #liveThumbs{display:flex;gap:8px}
-#liveThumbs span{position:relative;display:block}
-#liveThumbs img{width:42px;height:58px;object-fit:cover;border-radius:6px;border:2px solid #fff;display:block;background:#fff}
+#liveThumbs button{position:relative;display:block;padding:0;border:0;background:none;cursor:pointer}
+#liveThumbs canvas{width:46px;height:65px;border-radius:6px;border:2px solid #fff;display:block;background:#fff}
 #liveThumbs i{position:absolute;right:-6px;top:-6px;min-width:18px;text-align:center;background:#15803d;color:#fff;font:700 11px/1 system-ui,sans-serif;border-radius:99px;padding:3px 4px}
 #live .btn{background:#fff;color:#0f172a;border-color:#fff;min-width:96px}
 .busy{display:flex;align-items:center;gap:10px;padding:14px;border-radius:14px;background:var(--soft)}
@@ -260,6 +262,7 @@ td.tot{font-weight:700}
     <button class="btn primary big" id="btnSave" disabled>Lưu điểm vào file sổ điểm</button>
     <p class="note" id="saveNote"></p>
     <div class="two"><button class="btn" id="btnDetail" disabled>Xuất bảng chi tiết</button><button class="btn" id="btnCopy" disabled>Sao chép cột điểm</button></div>
+    <button class="btn" id="btnPics" disabled>Tải ảnh các bài đã chấm (có đánh dấu)</button>
     <button class="btn danger" id="btnReset" disabled>Xoá kết quả chấm của lớp này</button>
   </div>
 </section>
@@ -324,7 +327,7 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 </div>
 <div id="live" hidden role="dialog" aria-modal="true" aria-label="Quét liên tục bằng camera">
   <div class="livetop"><b class="num" id="liveCount"></b><button class="btn" id="liveClose">Xong</button></div>
-  <div class="livestage"><video id="liveVideo" playsinline muted autoplay></video><canvas id="liveOv"></canvas><div id="liveFlash"></div><div id="liveBig" hidden></div></div>
+  <div class="livestage"><video id="liveVideo" playsinline muted autoplay></video><canvas id="liveOv"></canvas><canvas id="liveStill" hidden aria-label="Ảnh phiếu vừa chụp, đã đánh dấu"></canvas><div id="liveFlash"></div><div id="liveBig" hidden></div></div>
   <div class="livebot">
     <div id="liveMsg" role="status"></div>
     <div class="livelast" id="liveLast"></div>
@@ -356,11 +359,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=ffceb85b"></script>
-<script src="peerjs.min.js?v=ffceb85b"></script>
-<script src="qrcode.js?v=ffceb85b"></script>
-<script src="omr.js?v=ffceb85b"></script>
-<script src="xls.js?v=ffceb85b"></script>
-<script src="app.js?v=ffceb85b"></script>
+<script src="xlsx.full.min.js?v=c3e8c034"></script>
+<script src="peerjs.min.js?v=c3e8c034"></script>
+<script src="qrcode.js?v=c3e8c034"></script>
+<script src="omr.js?v=c3e8c034"></script>
+<script src="xls.js?v=c3e8c034"></script>
+<script src="app.js?v=c3e8c034"></script>
 </body>
 </html>

@@ -325,9 +325,10 @@
     var list = lastSaved.filter(function (s) { return state.results[s]; });
     $('recent').hidden = $('recentH').hidden = !list.length;
     list.forEach(function (stt) {
-      var s = student(stt), r = state.results[stt];
+      var s = student(stt), r = state.results[stt], th = el('canvas', { width: 132, height: 187, className: 'thumb' });
+      imgOf(stt).then(function (u) { if (u) return drawShot(th, u, r, 132); }).catch(function () {});
       box.appendChild(el('button', { type: 'button', on: { click: function () { openExisting(stt); } } },
-        [el('span', { className: 'muted num', text: String(stt) }), el('span', { className: 'nm', text: s ? s.name : '' }), el('span', { className: 'sc num', text: fmt(total(r)) })]));
+        [th, el('span', { className: 'muted num', text: String(stt) }), el('span', { className: 'nm', text: s ? s.name : '' }), el('span', { className: 'sc num', text: fmt(total(r)) })]));
     });
   }
 
@@ -350,7 +351,7 @@
   /* ---------- quét liên tục bằng camera trong app ----------
      Mở camera ngay trong trang. App dò tờ phiếu trong từng khung hình; khi phiếu nằm trọn trong khung và đứng yên thì tự chụp, đọc,
      rồi chờ đưa phiếu khác vào. Việc tìm tên và lưu bài chạy ở nền như khi chụp ảnh. */
-  var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, seenAt: 0, hold: false, holdAt: 0, doneC: null, lost: 0, lastRes: null, best: null, tries: 0, n: 0, small: null, snap: null, wake: null, force: false, ok: null, bad: null, bigT: 0, thumbs: [], noneAt: 0, keep: 0 };
+  var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, seenAt: 0, hold: false, holdAt: 0, doneC: null, lost: 0, lastRes: null, best: null, tries: 0, n: 0, small: null, snap: null, wake: null, force: false, ok: null, bad: null, bigT: 0, stillT: 0, thumbs: [], noneAt: 0, keep: 0 };
   var LIVE_OK = !window.claude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!OMR.find && !!document.getElementById('live');
   // Tiếng báo: phát bằng thẻ audio để điện thoại đang gạt im lặng vẫn nghe được (âm thanh tạo từ mã, không cần file).
   function tone(freq, ms) {
@@ -376,14 +377,20 @@
   function liveIdle(msg) { if (Date.now() > live.keep) liveState('', msg); }      // không đè lên thông báo lỗi vừa hiện
   function liveState(st, msg) { var L = $('live'); L.classList.toggle('seen', st === 'seen'); L.classList.toggle('done', st === 'done'); $('liveMsg').textContent = msg; }
   function liveCount() { $('liveCount').textContent = 'Đã chụp ' + live.n + ' · đã chấm ' + doneCount() + '/' + (state.cls ? state.cls.students.length : 0) + (state.pend.length ? ' · cần xem lại ' + state.pend.length : ''); }
-  function liveShown(n, url) {               // báo thật rõ là đã chụp: chớp màn hình, chữ to giữa màn hình, tiếng bíp, ảnh nhỏ của phiếu vừa chụp
+  function liveShown(n, url, res) {          // báo thật rõ là đã chụp: chớp màn hình, tiếng bíp, rồi hiện chính ảnh vừa chụp đã đánh dấu đúng sai
     var f = $('liveFlash'); f.style.opacity = '0.85'; setTimeout(function () { f.style.opacity = '0'; }, 130);
-    var big = $('liveBig'); big.textContent = '✓ Đã chụp bài số ' + n; big.hidden = false; clearTimeout(live.bigT); live.bigT = setTimeout(function () { big.hidden = true; }, 1100);
+    var big = $('liveBig'); big.textContent = '✓ Đã chụp bài số ' + n; big.hidden = false; clearTimeout(live.bigT); live.bigT = setTimeout(function () { big.hidden = true; }, 1300);
     beep(true);
-    live.thumbs.push({ n: n, url: url }); live.thumbs = live.thumbs.slice(-4);
+    var still = $('liveStill');
+    drawShot(still, url, res, 0, n).then(function () { if (!live.on) return; still.hidden = false; clearTimeout(live.stillT); live.stillT = setTimeout(function () { still.hidden = true; }, 2200); }).catch(function () {});
+    live.thumbs.push({ n: n, url: url, res: res }); live.thumbs = live.thumbs.slice(-4);
     var box = $('liveThumbs'); box.textContent = '';
-    live.thumbs.forEach(function (t) { box.appendChild(el('span', null, [el('img', { src: t.url, alt: 'Phiếu bài số ' + t.n }), el('i', { text: String(t.n) })])); });
+    live.thumbs.forEach(function (t) {
+      var cv = el('canvas', { width: 150, height: 212 }); drawShot(cv, t.url, t.res, 150).catch(function () {});
+      box.appendChild(el('button', { type: 'button', 'aria-label': 'Xem ảnh đã đánh dấu của bài số ' + t.n, on: { click: function () { liveZoom(t); } } }, [cv, el('i', { text: String(t.n) })]));
+    });
   }
+  function liveZoom(t) { drawShot($('zoomCv'), t.url, t.res, 0, t.n).then(function () { $('zoom').hidden = false; $('zoom').scrollTop = 0; $('zoom').scrollLeft = 0; }); }
   function liveStart() {
     if (!ready()) return;
     if (!LIVE_OK) return toast('Trình duyệt này không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 5000);
@@ -391,7 +398,7 @@
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).then(function (st) {
       live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = []; live.noneAt = Date.now(); live.keep = 0;
       var v = $('liveVideo'); v.srcObject = st; var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
-      $('live').hidden = false; $('liveBig').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
+      $('live').hidden = false; $('liveBig').hidden = true; $('liveStill').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { live.wake = w; }, function () {}); } catch (e) {}
       live.timer = setTimeout(liveTick, 400);
     }, function (e) {
@@ -465,7 +472,7 @@
     if (!live.best || bad < live.best.bad) live.best = { r: r, res: res, bad: bad };
     if (live.best.bad > 0 && ++live.tries < 2 && !force) { liveState('seen', 'Đang đọc lại cho rõ. Giữ yên máy…'); return; }
     var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0; live.doneC = live.prev ? quadC(live.prev) : null;
-    live.lastRes = b.res; live.n++; liveShown(live.n, b.r.url); liveCount();
+    live.lastRes = b.res; live.n++; liveShown(live.n, b.r.url, b.res); liveCount();
     liveState('done', '✓ ĐÃ CHỤP bài số ' + live.n + '. Đổi phiếu khác');
     var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Bài ' + live.n + ': mã đề ' + (b.res.made || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
     afterRead(b.r, { auto: true, live: true, no: live.n }, b.res);
@@ -499,11 +506,50 @@
       cx.fillText((res.p3[i] || 'trống') + (ok ? '' : ' → ' + key.p3[i]), (T.p3X[i * 4] + 24) * k, (T.p3Minus - 22) * k);
     }
   }
-  function drawShot(cv, url, res, full) {
+  // Dòng ghi kết quả đóng ở lề trên của ảnh phiếu: học sinh, số báo danh, mã đề, điểm trắc nghiệm, số câu đúng từng phần.
+  function drawStamp(cx, k, res, no) {
+    var g = grade(res), st = student(res.stt), key = state.key, m = maxTN();
+    var l1 = (no ? 'Bài số ' + no + ' · ' : '') + (st ? st.stt + '. ' + st.name : 'Chưa rõ học sinh') + (res.sbd ? ' · SBD ' + res.sbd : '');
+    var l2 = 'Mã đề ' + (res.made || '?') + (g ? ' · Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · Phần I: ' + g.n1 + '/' + key.n1 + (key.n2 ? ' · Phần II: ' + g.n2 + ' ý đúng' : '') + (key.n3 ? ' · Phần III: ' + g.n3 + '/' + key.n3 : '') : ' · chưa có đáp án của mã đề này');
+    var x = 12 * k, y = 2 * k, w = (T.W - 24) * k, h = 36 * k;       // nằm gọn ở lề trên, không đè lên tên phiếu
+    cx.fillStyle = '#ffffff'; cx.fillRect(x, y, w, h); cx.lineWidth = Math.max(2, 1.2 * k); cx.strokeStyle = '#c1121f'; cx.strokeRect(x, y, w, h);
+    cx.textBaseline = 'middle'; cx.textAlign = 'left';
+    cx.fillStyle = '#111827'; cx.font = '600 ' + Math.round(10.5 * k) + 'px sans-serif'; cx.fillText(l1, x + 8 * k, y + 10.5 * k, w - 16 * k);
+    cx.fillStyle = '#c1121f'; cx.font = '700 ' + Math.round(12.5 * k) + 'px sans-serif'; cx.fillText(l2, x + 8 * k, y + 25.5 * k, w - 16 * k);
+  }
+  // Vẽ ảnh phiếu đã đánh dấu: vòng xanh = tô đúng, vòng đỏ = tô sai, chấm xanh = đáp án đúng, ô cam = bỏ trống; kèm dòng ghi điểm.
+  // width: bề ngang ảnh muốn vẽ (bỏ trống = cỡ gốc); no: số bài trong lượt quét (nếu có).
+  function drawShot(cv, url, res, width, no) {
     return loadImg(url).then(function (im) {
-      cv.width = im.naturalWidth; cv.height = im.naturalHeight;
-      var cx = cv.getContext('2d'); cx.drawImage(im, 0, 0); drawOverlay(cx, im.naturalWidth / T.W, res);
+      var w = width || im.naturalWidth, h = Math.round(w * im.naturalHeight / im.naturalWidth), k = w / T.W;
+      cv.width = w; cv.height = h; var cx = cv.getContext('2d');
+      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res);
+      if (k >= 0.6) drawStamp(cx, k, res, no);      // ảnh thu nhỏ thì không ghi chữ
     });
+  }
+  function imgOf(stt) { return imgs[stt] ? Promise.resolve(imgs[stt]) : idbGet(String(stt)).then(function (u) { if (u) imgs[stt] = u; return u; }); }
+  // Tải về tất cả ảnh phiếu đã chấm, đã đánh dấu, gói trong một file .zip (mỗi học sinh một ảnh, tên file có số thứ tự, họ tên và điểm).
+  function savePics() {
+    var list = state.cls ? state.cls.students.filter(function (st) { return state.results[st.stt]; }) : [], btn = $('btnPics');
+    if (!list.length) return toast('Chưa có bài nào để tải ảnh.');
+    var files = [], miss = 0, cv = document.createElement('canvas'), i = 0, label = btn.textContent; btn.disabled = true;
+    var done = function () {
+      btn.disabled = false; btn.textContent = label;
+      if (!files.length) return toast('Máy này không còn giữ ảnh của các bài đã chấm.', 5000);
+      var col = colOf(), name = ('anh bai da cham ' + (state.cls.lop || '') + ' ' + (col ? col.label : '')).replace(/\s+/g, '_').replace(/[\\/:*?"<>|]+/g, '') + '.zip';
+      deliver(name, XlsTool.zipStore(files));
+      if (miss) toast('Đã gói ' + files.length + ' ảnh. Có ' + miss + ' bài không còn ảnh trên máy này.', 6000);
+    };
+    var next = function () {
+      if (i >= list.length) return done();
+      var st = list[i++], r = state.results[st.stt]; btn.textContent = 'Đang tạo ảnh ' + i + '/' + list.length + '…';
+      imgOf(st.stt).then(function (u) {
+        if (!u) { miss++; return; }
+        return drawShot(cv, u, r).then(function () { return new Promise(function (ok) { cv.toBlob(function (b) { if (!b) { miss++; return ok(); } readFile(b).then(function (u8) {
+          files.push({ name: (st.stt < 10 ? '0' : '') + st.stt + ' ' + st.name.replace(/[\\/:*?"<>|]+/g, ' ') + ' ' + fmt(total(r)) + '.jpg', bytes: u8 }); ok(); }, function () { miss++; ok(); }); }, 'image/jpeg', 0.82); }); });
+      }).catch(function () { miss++; }).then(next);
+    };
+    next();
   }
   function openReview(res, url, isNew) {
     cur = { res: JSON.parse(JSON.stringify(res)), url: url || null, isNew: isNew, orig: isNew ? null : res.stt };
@@ -643,7 +689,7 @@
       tb.appendChild(el('tr', null, cells));
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 100) / 100) : '–'; $('sCol').textContent = col ? col.label : '–';
-    $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
+    $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); if ($('btnPics')) $('btnPics').disabled = !cnt; $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
     renderTl();
     var name = c ? c.fileName : '';
     $('saveNote').textContent = !c ? '' : state.remote ? 'Máy này đang ghép với máy tính: file sổ điểm nằm trên máy tính, thầy cô bấm lưu điểm ở máy tính.' : (window.claude && window.claude.use && !/\.xlsx$/i.test(name))
@@ -653,7 +699,7 @@
   function deliver(name, bytes) {
     var ext = (name.split('.').pop() || '').toLowerCase();
     if (!dlPromise) {                      // trang chạy độc lập (ví dụ trên GitHub Pages)
-      var type = ext === 'xls' ? 'application/vnd.ms-excel' : ext === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/octet-stream';
+      var type = ext === 'zip' ? 'application/zip' : ext === 'xls' ? 'application/vnd.ms-excel' : ext === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/octet-stream';
       var download = function () {
         var a = el('a', { href: URL.createObjectURL(new Blob([bytes], { type: type })), download: name });
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
@@ -1246,6 +1292,7 @@
   if ($('btnLive')) {
     $('btnLive').addEventListener('click', liveStart);
     $('liveClose').addEventListener('click', liveStop);
+    $('liveStill').addEventListener('click', function () { $('liveStill').hidden = true; });
     $('liveShot').addEventListener('click', function () { live.force = true; live.hold = false; live.lastRes = null; live.best = null; live.tries = 0; liveState('seen', 'Đang chụp…'); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && live.on) liveStop(); });
   }
@@ -1264,6 +1311,7 @@
   $('zoomClose').addEventListener('click', function () { $('zoom').hidden = true; });
   $('btnSave').addEventListener('click', saveGradebook);
   $('btnDetail').addEventListener('click', saveDetail);
+  if ($('btnPics')) $('btnPics').addEventListener('click', savePics);
   $('btnCopy').addEventListener('click', copyScores);
   $('btnReset').addEventListener('click', resetResults);
   if ($('tlBox')) {
