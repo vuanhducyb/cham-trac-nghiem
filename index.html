@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_013">
+<meta name="ctn-ver" content="v_014">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -248,6 +248,12 @@ td.nm button{border:0;background:none;padding:0;text-align:left;cursor:pointer;c
 td input{width:46px;min-height:36px;text-align:right;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 6px}
 td.tot{font-weight:700}
 .acts{display:flex;flex-direction:column;gap:8px}
+#archBox{margin-top:14px}
+#archList{display:flex;flex-direction:column;gap:8px}
+.archrow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center}
+.archrow .nm{display:flex;flex-direction:column;min-width:0}
+.archrow .nm small{color:var(--muted)}
+.archrow .btn{padding:0 12px}
 </style>
 <section id="tab-table" class="wrap" hidden>
   <div class="sum">
@@ -270,6 +276,11 @@ td.tot{font-weight:700}
     <div class="two"><button class="btn" id="btnDetail" disabled>Xuất bảng chi tiết</button><button class="btn" id="btnCopy" disabled>Sao chép cột điểm</button></div>
     <button class="btn" id="btnPics" disabled>Tải ảnh các bài đã chấm (có đánh dấu)</button>
     <button class="btn danger" id="btnReset" disabled>Xoá kết quả chấm của lớp này</button>
+  </div>
+  <div class="step" id="archBox" hidden>
+    <header><h2>Ảnh đã lưu trong app</h2></header>
+    <p class="note" id="archNote"></p>
+    <div id="archList"></div>
   </div>
 </section>
 
@@ -365,11 +376,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=733d3533"></script>
-<script src="peerjs.min.js?v=733d3533"></script>
-<script src="qrcode.js?v=733d3533"></script>
-<script src="omr.js?v=733d3533"></script>
-<script src="xls.js?v=733d3533"></script>
-<script src="app.js?v=733d3533"></script>
+<script src="xlsx.full.min.js?v=24849645"></script>
+<script src="peerjs.min.js?v=24849645"></script>
+<script src="qrcode.js?v=24849645"></script>
+<script src="omr.js?v=24849645"></script>
+<script src="xls.js?v=24849645"></script>
+<script src="app.js?v=24849645"></script>
 </body>
 </html>
