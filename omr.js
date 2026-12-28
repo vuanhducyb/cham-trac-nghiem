@@ -23,7 +23,8 @@
     p3X: [105.55, 121.34, 137.41, 153.37, 179.38, 195.29, 211.23, 227.19, 253.23, 269.13, 285.13, 301.05, 327.03, 343.65, 359.64, 375.6, 401.61, 417.49, 433.5, 449.5, 475.44, 491.38, 507.37, 523.41],
     p3Y: [634.31, 646.34, 658.97, 671.72, 683.7, 695.66, 708.29, 720.32, 732.95, 745.58],
     p3Minus: 609.05, p3Comma: 621.07,
-    nameBox: [150, 98, 388, 264]      // vùng "Trường, Lớp, Họ và tên" để cắt ảnh chữ viết tay
+    nameBox: [150, 98, 388, 264],     // vùng "Trường, Lớp, Họ và tên" để cắt ảnh chữ viết tay
+    nameLine: [153.5, 180.5, 384.5, 214.5]   // riêng dòng "4. Họ và tên thí sinh" 
   };
   var MARKS = TPL.big.concat(TPL.small);
   var NBIG = TPL.big.length;
@@ -388,6 +389,12 @@
       return r;
     }
     var out = { ok: true, S: S, rect: rect, marks: res.length, worst: worst, T: T, Tlow: Tlow, lo: lo, hi: hi, flags: flags };
+    // đổi một điểm trên phiếu (pt) sang toạ độ trong ảnh chụp đã đưa vào, có bù sai lệch đo ở các ô định vị
+    out.toPhoto = function (X, Y) {
+      var p = mapH(H, X, Y), sw = 0, sx = 0, sy = 0;
+      for (var m = 0; m < res.length; m++) { var dx = res[m].X - X, dy = res[m].Y - Y, q = dx * dx + dy * dy + 36, wt = 1 / (q * q); sw += wt; sx += wt * res[m].rx; sy += wt * res[m].ry; }
+      return sw ? [p[0] + sx / sw, p[1] + sy / sw] : p;
+    };
 
     function digitCols(cols, name) {
       var txt = '', det = [];

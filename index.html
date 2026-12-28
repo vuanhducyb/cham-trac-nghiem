@@ -113,6 +113,14 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <p class="state num" id="ptMax">Điểm trắc nghiệm tối đa: chưa có đáp án</p>
     <p class="note">Điểm tự luận nhập ở thẻ Bảng điểm. Điểm ghi vào sổ = trắc nghiệm + tự luận, làm tròn đến một chữ số thập phân.</p>
   </div>
+  <div class="step" id="aiCard" hidden>
+    <header><h2>Tự nhận tên học sinh</h2></header>
+    <p class="note">App cắt riêng dòng "Họ và tên" trên phiếu, nhờ AI Gemini của Google đọc chữ viết tay, rồi tự dò tên trong danh sách lớp ngay trên máy. Chỉ ảnh dòng họ tên được gửi đi; danh sách lớp, điểm và đáp án không gửi. Cần có mạng và khoá API Gemini của thầy cô. Với khoá miễn phí, Google có thể dùng ảnh gửi lên để cải thiện sản phẩm của họ.</p>
+    <p class="state" id="aiState"></p>
+    <div class="field"><label for="aiKey">Khoá API</label><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Dán khoá lấy ở aistudio.google.com/apikey"></div>
+    <div class="two"><button class="btn primary" id="btnAiSave">Lưu và thử khoá</button><button class="btn danger" id="btnAiOff">Tắt, xoá khoá</button></div>
+    <p class="note">Khoá chỉ lưu trên máy này. Số báo danh vẫn được dùng để đối chiếu: nếu tên và số báo danh chỉ hai em khác nhau, app dừng lại cho thầy cô chọn.</p>
+  </div>
   <div class="step" id="pairCard" hidden>
     <header><h2>Ghép hai máy</h2></header>
     <p class="note" id="pairNote">Nạp dữ liệu ở máy tính, chụp phiếu bằng điện thoại. Bài chấm trên điện thoại tự gửi về máy tính. Cả hai máy cần có mạng.</p>
@@ -257,6 +265,7 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
     <div class="field"><label for="rvStu">Học sinh</label><select id="rvStu"></select></div>
     <div class="field"><label for="rvCode">Mã đề</label><select id="rvCode"></select></div>
     <p class="note num" id="rvRead"></p>
+    <p class="note" id="rvWho" hidden></p>
     <div class="score"><b class="num" id="rvScore">–</b><span class="muted num" id="rvParts"></span></div>
     <div class="field"><label for="rvTl">Tự luận</label><input id="rvTl" inputmode="decimal" class="num" placeholder="chưa nhập"></div>
     <div class="flags" id="rvFlags"></div>
@@ -274,11 +283,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=fb7105c5"></script>
-<script src="peerjs.min.js?v=fb7105c5"></script>
-<script src="qrcode.js?v=fb7105c5"></script>
-<script src="omr.js?v=fb7105c5"></script>
-<script src="xls.js?v=fb7105c5"></script>
-<script src="app.js?v=fb7105c5"></script>
+<script src="xlsx.full.min.js?v=3e0a6f9b"></script>
+<script src="peerjs.min.js?v=3e0a6f9b"></script>
+<script src="qrcode.js?v=3e0a6f9b"></script>
+<script src="omr.js?v=3e0a6f9b"></script>
+<script src="xls.js?v=3e0a6f9b"></script>
+<script src="app.js?v=3e0a6f9b"></script>
 </body>
 </html>
