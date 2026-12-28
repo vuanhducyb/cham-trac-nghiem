@@ -500,40 +500,52 @@
     return out.toDataURL('image/jpeg', 0.88);
   }
   function aiError(status, body) {
-    var msg = body && body.error && body.error.message ? String(body.error.message) : '';
+    var msg = body && body.error && body.error.message ? String(body.error.message) : '', e;
     if (status === 400 && /API key/i.test(msg)) return new Error('khoá API không đúng');
     if (status === 401 || status === 403) return new Error('khoá API bị từ chối');
-    if (status === 429) return new Error('hết lượt gọi miễn phí lúc này');
-    if (status === 404) { var e = new Error('không thấy model'); e.noModel = true; return e; }
-    return new Error('máy chủ AI báo lỗi ' + status);
+    if (status === 429) e = new Error('hết lượt gọi miễn phí lúc này');
+    else if (status === 503 || status === 500) e = new Error('máy chủ Gemini đang quá tải');
+    else if (status === 404) e = new Error('không thấy model');
+    else return new Error('máy chủ AI báo lỗi ' + status);
+    e.busy = true; return e;                 // lỗi tạm thời hoặc riêng của một model: thử model khác
   }
-  function aiPost(conf, model, parts, json) {
-    var ctl = window.AbortController ? new AbortController() : null, timer = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
+  function aiFetch(url, opts, ms) {          // gọi máy chủ AI có giới hạn thời gian chờ
+    var ctl = window.AbortController ? new AbortController() : null, timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (rs) { return rs.json().catch(function () { return {}; }).then(function (j) { clearTimeout(timer); if (!rs.ok) throw aiError(rs.status, j); return j; }); },
+      function () { clearTimeout(timer); var e = new Error('máy chủ Gemini không trả lời kịp'); e.busy = true; throw e; });
+  }
+  function aiPost(conf, model, parts, json, ms) {
     var body = { contents: [{ parts: parts }] };
     if (json) body.generationConfig = { temperature: 0, responseMimeType: 'application/json' };
-    return fetch(AI_API + '/models/' + encodeURIComponent(model) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': conf.key }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
-      .then(function (rs) { return rs.json().catch(function () { return {}; }).then(function (j) {
-        clearTimeout(timer);
-        if (!rs.ok) throw aiError(rs.status, j);
-        var c = j.candidates && j.candidates[0], ps = c && c.content && c.content.parts ? c.content.parts : [];
-        return ps.map(function (p) { return p.text || ''; }).join('');
-      }); }, function () { clearTimeout(timer); throw new Error('không có mạng hoặc quá thời gian chờ'); });
+    return aiFetch(AI_API + '/models/' + encodeURIComponent(model) + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': conf.key }, body: JSON.stringify(body) }, ms).then(function (j) {
+      var c = j.candidates && j.candidates[0], ps = c && c.content && c.content.parts ? c.content.parts : [];
+      return ps.map(function (p) { return p.text || ''; }).join('');
+    });
   }
-  function aiPickModel(conf) {          // model mặc định không còn: hỏi danh sách và lấy bản Flash mới nhất
-    return fetch(AI_API + '/models?pageSize=200', { headers: { 'x-goog-api-key': conf.key } }).then(function (rs) { return rs.json(); }).then(function (j) {
+  // danh sách model Flash mà khoá này gọi được, bản mới trước, bản "lite" sau
+  function aiList(key) {
+    return aiFetch(AI_API + '/models?pageSize=200', { headers: { 'x-goog-api-key': key } }, 10000).then(function (j) {
       var names = (j.models || []).filter(function (m) { return (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0; })
-        .map(function (m) { return String(m.name || '').replace('models/', ''); }).filter(function (n) { return /^gemini-\d+(\.\d+)?-flash$/.test(n); });
-      names.sort(function (a, b) { return parseFloat(b.split('-')[1]) - parseFloat(a.split('-')[1]); });
-      if (!names.length) throw new Error('khoá này không có model phù hợp');
-      return names[0];
+        .map(function (m) { return String(m.name || '').replace('models/', ''); }).filter(function (n) { return /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n); });
+      var ver = function (n) { return parseFloat(n.split('-')[1]); }, lite = function (n) { return /lite/.test(n) ? 1 : 0; };
+      names.sort(function (a, b) { return (lite(a) - lite(b)) || (ver(b) - ver(a)); });
+      return names.slice(0, 6);
     });
   }
-  function aiAsk(conf, parts, json) {
-    var model = conf.model || AI_MODEL;
-    return aiPost(conf, model, parts, json).catch(function (e) {
-      if (!e.noModel) throw e;
-      return aiPickModel(conf).then(function (m) { conf.model = m; persist(); return aiPost(conf, m, parts, json); });
-    });
+  var aiCool = {};                           // model đang bận: tạm bỏ qua đến thời điểm này
+  function aiAsk(conf, parts, json) {        // thử lần lượt các model, model nào bận hoặc chậm thì chuyển sang model kế
+    var list = conf.models && conf.models.length ? conf.models.slice() : [AI_MODEL], k = list.indexOf(conf.model);
+    if (k > 0) { list.splice(k, 1); list.unshift(conf.model); }
+    var now = Date.now(), order = list.filter(function (m) { return !(aiCool[m] > now); }), t0 = now, i = 0, last = null;
+    if (!order.length) order = [list[0]];
+    var step = function () {
+      if (i >= order.length || Date.now() - t0 > 20000) throw last || new Error('máy chủ Gemini đang quá tải');
+      var m = order[i++];
+      return aiPost(conf, m, parts, json, 8000).then(function (txt) { if (conf.model !== m) { conf.model = m; persist(); } return txt; },
+        function (e) { if (!e.busy) throw e; aiCool[m] = Date.now() + 120000; last = e; return step(); });
+    };
+    return Promise.resolve().then(step);
   }
   function aiReadName(cropUrl, conf) {
     var prompt = 'Ảnh là một dòng trên phiếu trả lời trắc nghiệm của học sinh Việt Nam: sau dòng chữ in "4. Họ và tên thí sinh:" là họ tên do học sinh viết tay. Hãy chép lại đúng họ tên viết tay đó, có đủ dấu tiếng Việt, không kèm chữ in. Trả về JSON dạng {"ten": "..."}. Nếu không có chữ viết tay hoặc không đọc được thì "ten" là chuỗi rỗng.';
@@ -577,21 +589,21 @@
     } else if (text && sbd !== null) who.by = 'lech-nhe';
     res.who = who;
   }
-  function aiSave() {
+  function aiSave() {                        // kiểm tra khoá bằng cách hỏi danh sách model (nhanh, không phụ thuộc model nào đang bận)
     var key = $('aiKey').value.trim();
     if (!key && state.ai && state.ai.key) key = state.ai.key;
     if (key.length < 20) return toast('Hãy dán khoá API Gemini vào ô Khoá API.');
-    var conf = { key: key, model: (state.ai && state.ai.model) || '' };
     $('aiState').textContent = 'Đang thử khoá…';
-    aiAsk(conf, [{ text: 'Trả lời đúng một từ: OK' }], false).then(function () {
-      state.ai = { key: key, model: conf.model || AI_MODEL }; $('aiKey').value = ''; persist(); renderAll(); toast('Khoá dùng được. Đã bật tự nhận tên.');
-    }, function (e) { renderAi(); toast('Chưa bật được: ' + e.message + '.', 6000); });
+    aiList(key).then(function (models) {
+      if (!models.length) throw new Error('khoá này không gọi được model Gemini Flash nào');
+      state.ai = { key: key, models: models, model: models[0] }; $('aiKey').value = ''; persist(); renderAll(); toast('Khoá dùng được. Đã bật tự nhận tên.');
+    }).catch(function (e) { renderAi(); toast('Chưa bật được: ' + e.message + '.', 6000); });
   }
   function renderAi() {
     var card = $('aiCard'); if (!card) return;
     card.hidden = !AI_OK || !!state.remote; if (card.hidden) return;
     var on = !!(state.ai && state.ai.key);
-    $('aiState').textContent = on ? 'Đang bật (model ' + (state.ai.model || AI_MODEL) + '). Khoá đã lưu trên máy này.' : 'Chưa bật.';
+    $('aiState').textContent = on ? 'Đang bật. Khoá đã lưu trên máy này. Model ưu tiên: ' + (state.ai.model || AI_MODEL) + '.' : 'Chưa bật.';
     $('btnAiOff').disabled = !on; $('btnAiSave').textContent = on ? 'Thử lại khoá' : 'Lưu và thử khoá';
   }
 
@@ -607,7 +619,7 @@
 
   // --- máy nạp dữ liệu ---
   function pairStart() {
-    if (!ready()) return toast('Hãy nạp sổ điểm, chọn cột điểm và nạp đáp án trước.');
+    if (!ready()) { toast('Máy này chưa ghép được: hãy nạp sổ điểm, chọn cột điểm và nạp đáp án ở đầu thẻ Thiết lập trước.', 6000); try { $('st1').scrollIntoView({ block: 'start' }); } catch (e) {} return; }
     if (!state.pair) state.pair = { code: randCode(10), allowed: [] };
     state.pair.on = true; persist(); pairOpen(0); renderPair();
     try { $('pairCard').scrollIntoView({ block: 'start' }); } catch (e) {}
@@ -630,7 +642,7 @@
     var col = colOf();
     return { t: 'setup', sid: state.cls.fileName + '|' + state.col + '|' + state.cls.students.length, lop: state.cls.lop, col: col ? col.label : '',
       students: state.cls.students.map(function (s) { return { stt: s.stt, name: s.name }; }), key: state.key, pts: state.pts,
-      ai: state.ai && state.ai.key ? { key: state.ai.key, model: state.ai.model } : null,
+      ai: state.ai && state.ai.key ? { key: state.ai.key, model: state.ai.model, models: state.ai.models || [] } : null,
       done: Object.keys(state.results).map(Number) };
   }
   function cleanRes(x) {                 // chỉ nhận đúng các trường của một bài chấm
@@ -733,7 +745,7 @@
     if (!m || typeof m !== 'object' || !state.remote) return;
     if (m.t === 'setup') {
       var same = state.remote.sid === m.sid, r = state.remote;
-      r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || []; r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || '') } : null;
+      r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || []; r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || ''), models: Array.isArray(m.ai.models) ? m.ai.models.map(String).slice(0, 8) : [] } : null;
       state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
         students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name }; }) };
       state.col = 0; state.key = m.key; state.pts = m.pts;
@@ -770,7 +782,9 @@
     if (card.hidden) return;
     var host = !!(state.pair && state.pair.on), rm = !!state.remote;
     $('pairIdle').hidden = $('pairNote').hidden = host || rm; $('pairHost').hidden = !host || rm; $('pairRemote').hidden = !rm;
-    $('btnPairHost').disabled = !ready();
+    $('btnPairHost').disabled = false;
+    var need = []; if (!state.cls) need.push('sổ điểm'); if (state.col === null) need.push('cột điểm'); if (!state.key) need.push('đáp án');
+    if ($('pairNeed')) { $('pairNeed').hidden = !need.length || host || rm; $('pairNeed').textContent = 'Muốn hiện mã ghép, máy này cần nạp trước: ' + need.join(', ') + ' (các bước ở đầu thẻ Thiết lập).'; }
     if (host && !rm) {
       var code = state.pair.code, img = $('pairQr');
       if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
