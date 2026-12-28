@@ -123,8 +123,13 @@
     var k = state.key; if (!k) return res.flags || [];
     return (res.flags || []).filter(function (f) { return f.part === 'sbd' || f.part === 'made' || (f.part === 'p1' && f.q < k.n1) || (f.part === 'p2' && f.q < k.n2) || (f.part === 'p3' && f.q < k.n3); });
   }
+  function needLook(f) { return f.kind !== 'erased'; }      // vết tẩy chỉ là ghi chú, không bắt giáo viên xem lại
   function flagText(f) {
-    var kind = { multi: 'tô nhiều ô', faint: 'tô mờ, đã lấy ô đậm nhất', erased: 'có vết tẩy, đã lấy ô đậm hơn' }[f.kind] || f.kind;
+    var kind = { multi: 'tô nhiều ô', faint: 'tô kín nhưng mờ, đã lấy ô đậm nhất', erased: 'có vết tẩy, đã lấy ô đậm hơn' }[f.kind] || f.kind;
+    if (f.kind === 'partial') {
+      var o = f.part === 'p1' ? ' ' + 'ABCD'[f.which] : f.part === 'p2' ? ' ' + ['Đúng', 'Sai'][f.which] : '';
+      kind = 'ô' + o + ' có nét bút nhưng chưa tô kín, không tính là đã tô';
+    }
     if (f.part === 'sbd') return 'Số báo danh, cột ' + (f.q + 1) + ': ' + kind;
     if (f.part === 'made') return 'Mã đề, cột ' + (f.q + 1) + ': ' + kind;
     if (f.part === 'p1') return 'Phần I câu ' + (f.q + 1) + ': ' + kind + (f.kind === 'multi' ? ' (tính sai)' : '');
@@ -351,7 +356,7 @@
     var by = res.who && res.who.by;
     if (by === 'lech' || by === 'lech-nhe' || by === 'ten-chua-chac' || (res.who && res.who.order)) return false;
     if (res.sbdNear) return false;        // số báo danh đọc chưa chắc: để thầy cô xem
-    return !relevantFlags(res).some(function (f) { return f.kind !== 'erased'; });
+    return !relevantFlags(res).some(needLook);
   }
   // Hai lần đọc có phải cùng một tờ phiếu: cùng mã đề, và hoặc cùng số báo danh đọc rõ, hoặc các câu trả lời gần như giống hệt.
   function answersDiff(a, b) {
@@ -435,7 +440,7 @@
   function dropPend(id) { state.pend = state.pend.filter(function (p) { return p.id !== id; }); delete pimg[id]; idbDo('readwrite', function (st) { st.delete('p' + id); }); persist(); }
   function pendUrl(id) { return pimg[id] ? Promise.resolve(pimg[id]) : idbGet('p' + id).then(function (u) { if (u) pimg[id] = u; return u; }); }
   function pendWhy(res) {
-    var w = [], by = res.who && res.who.by, nf = relevantFlags(res).filter(function (f) { return f.kind !== 'erased'; }).length;
+    var w = [], by = res.who && res.who.by, nf = relevantFlags(res).filter(needLook).length;
     var other = res.stt === null ? sbdOtherClass(res.sbd) : '';
     if (res.stt === null) w.push(other ? 'số báo danh của lớp ' + other : 'chưa rõ học sinh');
     else if (state.results[res.stt] || elsewhere(res.stt)) w.push('học sinh đã có bài chấm');
@@ -623,7 +628,7 @@
       else liveState('seen', 'Chưa đọc rõ: cần đủ sáng và thấy đủ các ô vuông đen');
       return;
     }
-    var res = buildResult(r.read), bad = relevantFlags(res).filter(function (f) { return f.kind !== 'erased'; }).length + (keyOf(res) ? 0 : 3);
+    var res = buildResult(r.read), bad = relevantFlags(res).filter(needLook).length + (keyOf(res) ? 0 : 3);
     if (live.lastRes && sameSheet(live.lastRes, res)) {       // vẫn là tờ vừa chụp
       live.hold = true; live.holdAt = Date.now(); live.doneC = live.prev ? quadC(live.prev) : null; live.best = null; live.tries = 0;
       liveState('done', '✓ Phiếu này đã chụp rồi (bài số ' + live.n + '). Đổi phiếu khác'); return;
@@ -841,7 +846,7 @@
     else c.students.forEach(function (s) {
       var r = state.results[s.stt], g = r ? grade(r) : null, t = r ? total(r) : null;
       if (t !== null) { sum += t; cnt++; }
-      var warn = r && relevantFlags(r).some(function (f) { return f.kind !== 'erased'; });
+      var warn = r && relevantFlags(r).some(needLook);
       var name = r ? el('button', { type: 'button', text: s.name, on: { click: function () { openExisting(s.stt); } } }) : document.createTextNode(s.name);
       var tl = r ? el('input', { id: 'tl_' + s.stt, inputMode: 'decimal', className: 'num', 'aria-label': 'Điểm tự luận của ' + s.name, value: r.tl === null || r.tl === undefined ? '' : fmt(r.tl),
         on: { change: function (e) { var v = num(e.target.value); r.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? r.tl : v); persist(); renderAll(); } } }) : null;

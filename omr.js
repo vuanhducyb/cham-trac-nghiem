@@ -33,7 +33,14 @@
 
   function grayFromRGBA(rgba, w, h) {
     var g = new Uint8Array(w * h);
-    for (var i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+    // Lấy kênh đỏ làm độ sáng: bút chì, mực đen, mực xanh đều tối ở kênh này, còn mực đỏ (nét chấm bài của giáo viên) nhạt hẳn đi.
+    // Chỗ đỏ trội hơn hẳn xanh lục (chỉ có ở mực đỏ) được làm sáng thêm, nhiều nhất 1,5 lần: đủ xoá nét mực đỏ trên giấy trắng,
+    // mà nét đỏ gạch đè lên ô tô chì vẫn còn tối, không làm ô đã tô bị "thủng".
+    for (var i = 0, j = 0; i < g.length; i++, j += 4) {
+      var r = rgba[j], x = r - ((rgba[j + 1] * 282) >> 8), v = r;
+      if (x > 0) { v = r + 2 * x; var cap = r + (r >> 1); if (v > cap) v = cap; }
+      g[i] = v > 255 ? 255 : v;
+    }
     return g;
   }
 
@@ -268,7 +275,53 @@
     for (var y = -Math.ceil(rr); y <= Math.ceil(rr); y++) for (var x = -Math.ceil(rr); x <= Math.ceil(rr); x++) if (x * x + y * y <= rr * rr) disc.push([x, y]);
     for (k = 0; k < 16; k++) { var t = k * Math.PI / 8; ring.push([Math.cos(t) * r, Math.sin(t) * r]); outer.push([Math.cos(t) * r * 1.5, Math.sin(t) * r * 1.5]); }
     function at(x, y) { x = Math.round(x); y = Math.round(y); return (x < 0 || y < 0 || x >= w || y >= h) ? 0 : 255 - d[y * w + x]; }
+    // phần trong của ô (chưa chạm viền in sẵn), chia 8 múi quanh tâm để biết ô có được tô kín mọi phía không
+    var cr = 0.72 * r, core = 0.3 * r, cov = [], nSec = [0, 0, 0, 0, 0, 0, 0, 0];
+    for (var cy0 = -Math.ceil(cr); cy0 <= Math.ceil(cr); cy0++) for (var cx0 = -Math.ceil(cr); cx0 <= Math.ceil(cr); cx0++) {
+      var q2 = cx0 * cx0 + cy0 * cy0; if (q2 > cr * cr) continue;
+      var sec = q2 < core * core ? -1 : Math.min(7, Math.floor((Math.atan2(cy0, cx0) + Math.PI) / (Math.PI / 4)));
+      cov.push([cx0, cy0, sec]); if (sec >= 0) nSec[sec]++;
+    }
+    // Mức trắng của giấy ngay quanh ô (trung vị trên hai vòng ngoài viền in sẵn). Độ đậm của ô tính so với mức này,
+    // nên ô nằm trong bóng đổ, kể cả sát mép bóng, không bị coi là có nét tô.
+    var wr = [], wv = new Float32Array(32), dkv = new Uint8Array(cov.length);
+    for (k = 0; k < 16; k++) { var a1 = k * Math.PI / 8, a2 = a1 + Math.PI / 16; wr.push([Math.cos(a1) * r * 1.35, Math.sin(a1) * r * 1.35]); wr.push([Math.cos(a2) * r * 1.55, Math.sin(a2) * r * 1.55]); }
+    function white(cx, cy) {
+      for (var i = 0; i < 32; i++) wv[i] = 255 - at(cx + wr[i][0], cy + wr[i][1]);
+      var v = Array.prototype.slice.call(wv).sort(function (a, b) { return a - b; });
+      return Math.max(140, (v[15] + v[16]) / 2);
+    }
+    // Tâm thật của ô: dò quanh vị trí dự đoán chỗ mà vòng viền in sẵn (bán kính R) tối nhất và ngay ngoài viền (1,3R) sáng nhất.
+    // Giấy cong làm vị trí dự đoán lệch tới 1-2 pt; đo độ phủ tại tâm lệch thì ô tô kín cũng bị hụt một phía.
+    var near = [], mxs = Math.max(2, Math.round(0.42 * r));
+    for (k = 0; k < 16; k++) { var tn = k * Math.PI / 8 + Math.PI / 16; near.push([Math.cos(tn) * r * 1.3, Math.sin(tn) * r * 1.3]); }
+    function ringAt(x, y) { var sc = 0; for (var i = 0; i < 16; i++) sc += at(x + ring[i][0], y + ring[i][1]) - at(x + near[i][0], y + near[i][1]); return sc; }
+    function center(cx, cy) {
+      var best = ringAt(cx, cy), bx = 0, by = 0;
+      for (var dy = -mxs; dy <= mxs; dy++) for (var dx = -mxs; dx <= mxs; dx++) {
+        if ((!dx && !dy) || dx * dx + dy * dy > mxs * mxs) continue;
+        var sc = ringAt(cx + dx, cy + dy) - 6 * Math.sqrt(dx * dx + dy * dy);
+        if (sc > best) { best = sc; bx = dx; by = dy; }
+      }
+      return [cx + bx, cy + by];
+    }
     return {
+      white: white, center: center,
+      // độ đậm trung bình của phần giữa ô, so với giấy quanh ô có mức trắng W
+      fillRel: function (cx, cy, W) { var s = 0; for (var i = 0; i < disc.length; i++) { var dk = 1 - (255 - at(cx + disc[i][0], cy + disc[i][1])) / W; if (dk > 0) s += dk; } return s / disc.length; },
+      // độ phủ: [phần diện tích trong ô có nét tô, phần được tô của múi ít nét tô nhất]
+      cover: function (cx, cy, tp, W) {
+        // Một điểm được coi là có nét tô khi đậm ít nhất bằng nửa phần đậm nhất của chính ô đó (và không dưới ngưỡng chung tp).
+        // Nhờ vậy viền mờ quanh một nét bút không bị tính thành diện tích tô, còn ô tô kín thì cả ô đều đạt.
+        var i, n = 0, cs = [0, 0, 0, 0, 0, 0, 0, 0], mn = 1, m = cov.length, hist = new Uint16Array(256), acc = 0, top = 255;
+        W = W || 255;
+        for (i = 0; i < m; i++) { var dk = Math.round(255 * (1 - (255 - at(cx + cov[i][0], cy + cov[i][1])) / W)); dk = dk < 0 ? 0 : dk > 255 ? 255 : dk; dkv[i] = dk; hist[dk]++; }
+        for (; top > 0; top--) { acc += hist[top]; if (acc >= m * 0.1) break; }
+        var t = Math.max(tp * 255, 0.5 * top);
+        for (i = 0; i < m; i++) if (dkv[i] >= t) { n++; if (cov[i][2] >= 0) cs[cov[i][2]]++; }
+        for (i = 0; i < 8; i++) if (nSec[i] && cs[i] / nSec[i] < mn) mn = cs[i] / nSec[i];
+        return [n / cov.length, mn];
+      },
       fill: function (cx, cy) { var s = 0; for (var i = 0; i < disc.length; i++) s += at(cx + disc[i][0], cy + disc[i][1]); return s / (disc.length * 255); },
       // điểm khớp vòng tròn in sẵn: viền tối, ngay ngoài viền sáng
       ringScore: function (pts, dx, dy) {
@@ -294,17 +347,23 @@
 
   /* ---------- quyết định ô nào được tô ---------- */
 
-  function pick(ds, T, Tlow) {
-    var i0 = -1, m = -1, s = -1, i;
+  // q[i]: 2 = ô tô kín; 1 = có nét bút phủ hơn nửa ô nhưng chưa kín; 0 = vết mực, nét gạch, dấu tích, chấm nhỏ (bỏ qua hẳn).
+  // Chỉ ô tô kín mới được tính là đã tô. Ô loại 1 không tính, nhưng báo lại (partial) để giáo viên xem vì không chắc là nét gạch hay tô ẩu.
+  function pick(raw, T, Tlow, q) {
+    var ds = raw, i0 = -1, m = -1, s = -1, i, part = -1, r;
+    if (q) {
+      ds = raw.map(function (v, k) { return q[k] === 2 ? v : 0; });
+      for (i = 0; i < raw.length; i++) if (q[i] === 1 && raw[i] >= Tlow && (part < 0 || raw[i] > raw[part])) part = i;
+    }
     for (i = 0; i < ds.length; i++) { if (ds[i] > m) { s = m; m = ds[i]; i0 = i; } else if (ds[i] > s) s = ds[i]; }
     if (m >= T) {
       var multi = [];
       for (i = 0; i < ds.length; i++) if (ds[i] >= T && ds[i] >= 0.6 * m) multi.push(i);
-      if (multi.length > 1) return { i: -2, flag: 'multi', which: multi };
-      return { i: i0, flag: s >= Tlow ? 'erased' : null };
-    }
-    if (m >= Tlow && m - s >= 0.07) return { i: i0, flag: 'faint' };
-    return { i: -1, flag: null };
+      r = multi.length > 1 ? { i: -2, flag: 'multi', which: multi } : { i: i0, flag: s >= Tlow ? 'erased' : null };
+    } else if (m >= Tlow && m - s >= 0.07) r = { i: i0, flag: 'faint' };
+    else r = { i: -1, flag: null };
+    if (part >= 0) r.partial = part;
+    return r;
   }
 
   /* ---------- hàm chính ---------- */
@@ -389,18 +448,27 @@
 
     // đo độ đậm, tự đặt ngưỡng theo từng phiếu
     var all = [];
-    function D(p) { var v = sm.fill(p[0], p[1]); p[2] = v; all.push(v); return v; }
+    function D(p) { var W = sm.white(p[0], p[1]), v = sm.fillRel(p[0], p[1], W); p[2] = v; p[6] = W; all.push(v); return v; }
     blocks.forEach(function (pts) { pts.forEach(D); });
     var sorted = all.slice().sort(function (a, b) { return a - b; }), lo = sorted[sorted.length >> 1];
     var darks = sorted.filter(function (v) { return v > Math.max(0.22, lo + 0.15); });
     var hi = darks.length ? darks[Math.floor(darks.length * 0.6)] : 0.6;
     var T = Math.min(0.45, Math.max(0.2, lo + 0.45 * (hi - lo))), Tlow = Math.min(T - 0.04, Math.max(0.12, lo + 0.22 * (hi - lo)));
+    // Ô đã tô là ô được tô kín: đo phần diện tích có nét tô. Vết mực, nét gạch, dấu tích đi ngang qua ô chỉ phủ một dải hẹp nên không được tính.
+    var tp = opt.tp || Math.min(0.2, Math.max(0.1, lo + 0.22 * (hi - lo))), CF = opt.CF || 0.68, SF = opt.SF || 0.32, CP = opt.CP || 0.5;
+    blocks.forEach(function (pts) { pts.forEach(function (p) {
+      if (p[2] < Tlow - 0.03) { p[3] = 0; p[4] = 0; p[5] = 0; return; }
+      var c2 = sm.center(p[0], p[1]), cv = sm.cover(c2[0], c2[1], tp, p[6]); p[3] = cv[0]; p[4] = cv[1];
+      p[5] = cv[0] >= CF && cv[1] >= SF ? 2 : (cv[0] >= CP ? 1 : 0);
+    }); });
 
     var flags = [];
-    // cờ cảnh báo: part = sbd | made | p1 | p2 | p3; q = câu (hoặc cột với sbd, made); sub = ý a-d hoặc cột; kind = multi | faint | erased
+    // cờ cảnh báo: part = sbd | made | p1 | p2 | p3; q = câu (hoặc cột với sbd, made); sub = ý a-d hoặc cột; kind = multi | faint | erased | partial
+    // (partial: có nét bút phủ hơn nửa ô which nhưng chưa tô kín, không tính là đã tô; erased chỉ là ghi chú có vết tẩy)
     function choose(pts, part, q, sub) {
-      var r = pick(pts.map(function (p) { return p[2]; }), T, Tlow);
+      var r = pick(pts.map(function (p) { return p[2]; }), T, Tlow, pts.map(function (p) { return p[5]; }));
       if (r.flag) flags.push({ part: part, q: q, sub: sub === undefined ? null : sub, kind: r.flag });
+      if (r.partial !== undefined) flags.push({ part: part, q: q, sub: sub === undefined ? null : sub, kind: 'partial', which: r.partial });
       return r;
     }
     var out = { ok: true, S: S, rect: rect, marks: res.length, worst: worst, T: T, Tlow: Tlow, lo: lo, hi: hi, flags: flags };
