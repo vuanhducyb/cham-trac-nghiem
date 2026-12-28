@@ -391,5 +391,148 @@
     return out;
   }
 
-  return { readGradebook: readGradebook, readKey: readKey, writeScores: writeScores, zipStore: zipStore, isCFB: isCFB };
+  /* ---------- sổ điểm chung toàn trường (.xlsx, mỗi lớp một hoặc hai sheet, mỗi môn có cột TN và TL) ---------- */
+
+  function isZip(u8) { return u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4B && u8[2] === 3 && u8[3] === 4; }
+  function zipText(cfb, path) {
+    for (var i = 0; i < cfb.FullPaths.length; i++) if (cfb.FullPaths[i].replace(/^Root Entry\//, '') === path) return new TextDecoder('utf-8').decode(cfb.FileIndex[i].content);
+    return null;
+  }
+  // tên sheet -> đường dẫn file XML của sheet đó trong gói .xlsx
+  function sheetPaths(cfb) {
+    var wbx = zipText(cfb, 'xl/workbook.xml') || '', rel = zipText(cfb, 'xl/_rels/workbook.xml.rels') || '', tg = {}, out = {}, m;
+    var reRel = /<Relationship\b[^>]*>/g, reSh = /<sheet\b[^>]*>/g;
+    function attr(tag, name) { var x = new RegExp('\\s' + name + '="([^"]*)"').exec(tag); return x ? x[1] : ''; }
+    function unesc(t) { return t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'); }
+    while ((m = reRel.exec(rel))) tg[attr(m[0], 'Id')] = attr(m[0], 'Target');
+    while ((m = reSh.exec(wbx))) { var t = tg[attr(m[0], 'r:id')]; if (t) out[unesc(attr(m[0], 'name'))] = t.charAt(0) === '/' ? t.slice(1) : 'xl/' + t; }
+    return out;
+  }
+  // Đọc sổ điểm chung. Trả về null nếu file không phải dạng này (không có sheet nào có đủ cột Stt, SBD, Họ và tên).
+  function readBook(u8) {
+    if (!isZip(u8)) return null;
+    var wb = XLSX.read(u8, { type: 'array' }), paths = sheetPaths(XLSX.CFB.read(u8, { type: 'array' })), classes = [], byLop = {};
+    wb.SheetNames.forEach(function (name) {
+      var ws = wb.Sheets[name], rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true }), merges = ws['!merges'] || [];
+      var hr = -1, cStt = -1, cSbd = -1, cName = -1, r, c;
+      for (r = 0; r < Math.min(rows.length, 30) && hr < 0; r++) {
+        var row = rows[r] || [], a = -1, b = -1, d = -1;
+        for (c = 0; c < row.length; c++) { var t = fold(row[c]); if (t === 'stt') a = c; if (t === 'sbd' || t === 'số báo danh') b = c; if (t.indexOf('họ và tên') === 0 || t === 'họ tên') d = c; }
+        if (a >= 0 && b >= 0 && d >= 0) { hr = r; cStt = a; cSbd = b; cName = d; }
+      }
+      if (hr < 0 || !paths[name]) return;
+      var first = -1;
+      for (r = hr + 1; r < Math.min(rows.length, hr + 6) && first < 0; r++) { var v0 = (rows[r] || [])[cStt]; if (typeof v0 === 'number' || /^\d+$/.test(norm(v0))) first = r; }
+      if (first < 0) return;
+      // các dòng tiêu đề (tên môn ở trên dòng "Stt", TN/TL ở dòng "Stt" hoặc dưới nó): trải giá trị ra hết vùng ô gộp
+      var top = Math.max(0, hr - 1), grid = [];
+      for (r = top; r < first; r++) grid.push((rows[r] || []).slice());
+      merges.forEach(function (m) {
+        if (m.e.r < top || m.s.r >= first) return;
+        var v = (rows[m.s.r] || [])[m.s.c];
+        for (var rr = Math.max(m.s.r, top); rr <= Math.min(m.e.r, first - 1); rr++) for (var cc = m.s.c; cc <= m.e.c; cc++) grid[rr - top][cc] = v;
+      });
+      var maxC = 0; grid.forEach(function (g) { if (g.length > maxC) maxC = g.length; });
+      var cols = [];
+      for (c = Math.max(cName, cSbd) + 1; c < maxC; c++) {
+        var path = [];
+        for (r = 0; r < grid.length; r++) { var x = norm(grid[r][c]); if (x && x !== path[path.length - 1]) path.push(x); }
+        if (!path.length || /^ghi\s*chú/.test(fold(path[0])) || fold(path[0]) === 'môn' && path.length === 1) continue;
+        if (fold(path[0]) === 'môn') path.shift();
+        cols.push({ c: c, path: path });
+      }
+      cols.forEach(function (k) {
+        var leaf = fold(k.path[k.path.length - 1]), parent = k.path.slice(0, -1).join(' · ');
+        k.kind = leaf === 'tn' ? 'tn' : leaf === 'tl' ? 'tl' : (leaf === 'nói' ? 'khac' : 'mot');   // 'mot': cột điểm duy nhất của môn, không tách TN/TL
+        k.name = (k.kind === 'tn' || k.kind === 'tl') && k.path.length > 1 ? k.path[k.path.length - 2] : k.path[k.path.length - 1];
+        k.group = parent;
+      });
+      cols.forEach(function (k) { k.tl = null; if (k.kind === 'tn') cols.forEach(function (o) { if (o.kind === 'tl' && o.group === k.group) k.tl = o.c; }); });
+      var students = [];
+      for (r = first; r < rows.length; r++) {
+        var rw = rows[r] || [], stt = rw[cStt]; if (typeof stt !== 'number') stt = /^\d+$/.test(norm(stt)) ? parseInt(norm(stt), 10) : NaN;
+        var nm = norm(rw[cName]);
+        if (!(stt >= 1) || !nm) { if (students.length) break; else continue; }
+        var sc = {}; cols.forEach(function (k) { var v = rw[k.c]; if (v !== null && v !== '') sc[k.c] = v; });
+        students.push({ r: r, stt: stt, sbd: norm(rw[cSbd]).replace(/\.0+$/, ''), name: nm, scores: sc });
+      }
+      if (!students.length) return;
+      cols.forEach(function (k) { k.filled = students.filter(function (st) { return k.c in st.scores; }).length; });
+      var lop = '';
+      for (r = 0; r < hr && !lop; r++) for (c = 0; c < (rows[r] || []).length && !lop; c++) { var mm = /^\s*Lớp\s*:?\s*([0-9]{1,2}\s*[A-Za-zÀ-ỹ0-9]*)\s*$/.exec(String(rows[r][c] == null ? '' : rows[r][c])); if (mm) lop = mm[1].replace(/\s+/g, ''); }
+      if (!lop) lop = norm(name).replace(/^l[ơớo]p\s*/i, '').replace(/\s*\(\d+\)\s*$/, '');
+      var part = { sheet: name, path: paths[name], cols: cols.map(function (k) { return { c: k.c, name: k.name, group: k.group, kind: k.kind, tl: k.tl, filled: k.filled }; }),
+        students: students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; }) };
+      var key = lop.toUpperCase();
+      if (!byLop[key]) { byLop[key] = { lop: lop, parts: [] }; classes.push(byLop[key]); }
+      byLop[key].parts.push(part);
+    });
+    return classes.length ? { classes: classes } : null;
+  }
+
+  function colName(c) { var t = ''; c++; while (c > 0) { var m = (c - 1) % 26; t = String.fromCharCode(65 + m) + t; c = (c - 1 - m) / 26; } return t; }
+  function colIndex(ref) { var n = 0, m = /^[A-Z]+/.exec(ref)[0]; for (var i = 0; i < m.length; i++) n = n * 26 + (m.charCodeAt(i) - 64); return n - 1; }
+  // Sửa đúng các ô cần ghi trong XML của một sheet, giữ nguyên kiểu ô (viền, phông). edits: [{r, c, v}] (r, c tính từ 0; v = null là xoá giá trị).
+  function patchSheetXml(xml, edits) {
+    var byRow = {};
+    edits.forEach(function (e) { (byRow[e.r] = byRow[e.r] || []).push(e); });
+    Object.keys(byRow).forEach(function (rk) {
+      var R = Number(rk) + 1, reRow = new RegExp('<row\\b[^>]*?\\sr="' + R + '"[^>]*?(/>|>)'), m = reRow.exec(xml), start, bodyStart, bodyEnd, body;
+      if (!m) {                             // dòng chưa có trong file: thêm vào đúng thứ tự
+        var reAny = /<row\b[^>]*?\sr="(\d+)"[^>]*?(?:\/>|>)/g, x, at = -1;
+        while ((x = reAny.exec(xml))) if (Number(x[1]) > R) { at = x.index; break; }
+        if (at < 0) at = xml.indexOf('</sheetData>');
+        if (at < 0) throw new Error('File không đúng dạng bảng tính.');
+        xml = xml.slice(0, at) + '<row r="' + R + '"></row>' + xml.slice(at); m = reRow.exec(xml);
+      }
+      start = m.index;
+      if (m[1] === '/>') { xml = xml.slice(0, start) + m[0].slice(0, -2) + '></row>' + xml.slice(start + m[0].length); m = reRow.exec(xml); }
+      bodyStart = start + m[0].length; bodyEnd = xml.indexOf('</row>', bodyStart); body = xml.slice(bodyStart, bodyEnd);
+      byRow[rk].forEach(function (e) {
+        var ref = colName(e.c) + R, reC = new RegExp('<c\\b[^>]*?\\sr="' + ref + '"[^>]*?(?:/>|>[\\s\\S]*?</c>)'), mc = reC.exec(body), style = '';
+        var val = e.v === null || e.v === undefined ? '' : '<v>' + String(Math.round(Number(e.v) * 100) / 100) + '</v>';
+        if (mc) { var ms = /\ss="(\d+)"/.exec(mc[0].slice(0, mc[0].indexOf('>') + 1)); style = ms ? ' s="' + ms[1] + '"' : ''; }
+        var cell = '<c r="' + ref + '"' + style + (val ? '>' + val + '</c>' : '/>');
+        if (mc) body = body.slice(0, mc.index) + cell + body.slice(mc.index + mc[0].length);
+        else {
+          var reEach = /<c\b[^>]*?\sr="([A-Z]+)\d+"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g, y, pos = body.length;
+          while ((y = reEach.exec(body))) if (colIndex(y[1]) > e.c) { pos = y.index; break; }
+          body = body.slice(0, pos) + cell + body.slice(pos);
+        }
+      });
+      xml = xml.slice(0, bodyStart) + body + xml.slice(bodyEnd);
+    });
+    return xml;
+  }
+  // Ghi điểm vào file .xlsx gốc: chỉ XML của các sheet có ô đổi được viết lại, mọi phần khác của file được chép nguyên từng byte.
+  // edits: [{path, r, c, v}] với path là đường dẫn XML của sheet (lấy từ readBook).
+  function patchXlsx(u8, edits) {
+    var cfb = XLSX.CFB.read(u8, { type: 'array' }), bySheet = {}, fresh = {}, enc = new TextEncoder();
+    edits.forEach(function (e) { (bySheet[e.path] = bySheet[e.path] || []).push(e); });
+    Object.keys(bySheet).forEach(function (p) { var xml = zipText(cfb, p); if (xml === null) throw new Error('Không thấy sheet cần ghi trong file.'); fresh[p] = enc.encode(patchSheetXml(xml, bySheet[p])); });
+    // đọc mục lục của file zip gốc
+    var n = u8.length, eo = -1, i;
+    for (i = n - 22; i >= Math.max(0, n - 66000); i--) if (u32(u8, i) === 0x06054b50) { eo = i; break; }
+    if (eo < 0) throw new Error('File .xlsx bị lỗi (không thấy mục lục).');
+    var cnt = u16(u8, eo + 10), cd = u32(u8, eo + 16), o = cd, parts = [], central = [], off = 0, dec = new TextDecoder('utf-8');
+    for (i = 0; i < cnt; i++) {
+      if (u32(u8, o) !== 0x02014b50) throw new Error('File .xlsx bị lỗi (mục lục hỏng).');
+      var method = u16(u8, o + 10), crc = u32(u8, o + 16), csize = u32(u8, o + 20), usize = u32(u8, o + 24), nl = u16(u8, o + 28), xl = u16(u8, o + 30), cl = u16(u8, o + 32), lho = u32(u8, o + 42);
+      var nameBytes = u8.subarray(o + 46, o + 46 + nl), name = dec.decode(nameBytes), rec = u8.slice(o, o + 46 + nl + xl + cl);
+      var ds = lho + 30 + u16(u8, lho + 26) + u16(u8, lho + 28), data = u8.subarray(ds, ds + csize);
+      if (fresh[name]) { data = fresh[name]; method = 0; crc = crc32(data); csize = usize = data.length; }
+      var lh = new Uint8Array(30 + nl);
+      p32(lh, 0, 0x04034b50); p16(lh, 4, 20); p16(lh, 6, u16(rec, 8) & 0x0800); p16(lh, 8, method); p16(lh, 10, u16(rec, 12)); p16(lh, 12, u16(rec, 14));
+      p32(lh, 14, crc); p32(lh, 18, csize); p32(lh, 22, usize); p16(lh, 26, nl); p16(lh, 28, 0); lh.set(nameBytes, 30);
+      p16(rec, 8, u16(rec, 8) & 0x0800); p16(rec, 10, method); p32(rec, 16, crc); p32(rec, 20, csize); p32(rec, 24, usize); p32(rec, 42, off);
+      parts.push(lh, data); central.push(rec); off += lh.length + data.length; o += 46 + nl + xl + cl;
+    }
+    var cdSize = 0; central.forEach(function (r) { cdSize += r.length; });
+    var end = new Uint8Array(22); p32(end, 0, 0x06054b50); p16(end, 8, cnt); p16(end, 10, cnt); p32(end, 12, cdSize); p32(end, 16, off);
+    var out = new Uint8Array(off + cdSize + 22), w = 0;
+    parts.concat(central, [end]).forEach(function (b) { out.set(b, w); w += b.length; });
+    return out;
+  }
+
+  return { readGradebook: readGradebook, readKey: readKey, writeScores: writeScores, zipStore: zipStore, isCFB: isCFB, readBook: readBook, patchXlsx: patchXlsx };
 });

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_011">
+<meta name="ctn-ver" content="v_012">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -66,6 +66,9 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .step.done .no{background:var(--good-bg);color:var(--good)}
 .step .state{font-weight:600;overflow-wrap:anywhere}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
+.lops{display:grid;gap:6px;margin:0 0 12px}
+.lops .chips{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.lops .chip{min-width:0;padding:4px 2px}
 .chip{min-height:44px;min-width:64px;padding:4px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .chip b{font-weight:700}.chip small{font-size:11px;color:var(--muted)}
 .chip[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
@@ -84,10 +87,13 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
   <div class="alert bad" id="libErr" hidden>Chưa tải được thư viện đọc Excel. Hãy kiểm tra mạng rồi mở lại trang.</div>
   <div class="step" id="st1">
     <header><span class="no">1</span><h2>Sổ điểm của lớp</h2></header>
-    <p class="note" id="st1note">Dùng file sổ điểm chi tiết (.xls) tải từ vnEdu. Họ tên học sinh lấy từ file này, điểm sẽ được ghi lại vào chính file này.</p>
+    <p class="note" id="st1note">Dùng file sổ điểm chi tiết (.xls) tải từ vnEdu, hoặc các file "Sổ điểm chung toàn trường" (.xlsx, chọn nhiều file một lần được). Họ tên học sinh lấy từ file, điểm sẽ được ghi lại vào chính file đó.</p>
     <p class="state" id="st1state" hidden></p>
+    <p class="note" id="lopsH" hidden>Chọn lớp cần chấm:</p>
+    <div class="lops" id="lops" hidden></div>
     <label class="btn" for="fCls" id="btnCls">Chọn file sổ điểm</label>
-    <input class="vh" type="file" id="fCls" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <input class="vh" type="file" id="fCls" multiple accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <button class="btn danger" type="button" id="btnBooksClear" hidden>Xoá các sổ điểm chung khỏi app</button>
   </div>
   <div class="step" id="st2">
     <header><span class="no">2</span><h2>Cột điểm cần chấm</h2></header>
@@ -359,11 +365,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=c3e8c034"></script>
-<script src="peerjs.min.js?v=c3e8c034"></script>
-<script src="qrcode.js?v=c3e8c034"></script>
-<script src="omr.js?v=c3e8c034"></script>
-<script src="xls.js?v=c3e8c034"></script>
-<script src="app.js?v=c3e8c034"></script>
+<script src="xlsx.full.min.js?v=1a95ac88"></script>
+<script src="peerjs.min.js?v=1a95ac88"></script>
+<script src="qrcode.js?v=1a95ac88"></script>
+<script src="omr.js?v=1a95ac88"></script>
+<script src="xls.js?v=1a95ac88"></script>
+<script src="app.js?v=1a95ac88"></script>
 </body>
 </html>
