@@ -30,6 +30,7 @@
   function num(s) { var t = String(s == null ? '' : s).replace(',', '.').trim(); if (!/^-?\d*\.?\d+$/.test(t)) return null; return parseFloat(t); }
   function fmt(v) { return (v === null || v === undefined) ? '–' : String(Math.round(v * 100) / 100).replace('.', ','); }
   function round1(v) { return Math.round((v + 1e-9) * 10) / 10; }
+  function round2(v) { return Math.round((v + 1e-9) * 100) / 100; }      // chỉ khử sai số của phép cộng số thập phân, không làm tròn điểm
   function toB64(u8) { var s = ''; for (var i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
   function fromB64(b) { var s = atob(b), u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
   function readFile(f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(new Uint8Array(r.result)); }; r.onerror = function () { no(new Error('Không đọc được file.')); }; r.readAsArrayBuffer(f); }); }
@@ -73,7 +74,7 @@
     for (i = 0; i < k.p3.length; i++) if (sameAnswer(res.p3[i], k.p3[i])) n3++;
     return { n1: n1, n2: n2, n3: n3, tn: Math.round((n1 * p.p1 + s2 + n3 * p.p3) * 100) / 100 };
   }
-  function total(res) { var g = grade(res); return g ? round1(g.tn + (res.tl || 0)) : null; }
+  function total(res) { var g = grade(res); return g ? round2(g.tn + (res.tl || 0)) : null; }       // điểm ghi sổ = trắc nghiệm + tự luận, giữ nguyên không làm tròn
   function maxTN() {
     if (!state.key) return null;
     var p = state.pts, k = state.key, ideas = 0, f = k.keys[k.codes[0]];
@@ -264,7 +265,7 @@
     renderScan();
   }
   function note(msg, ok, job) {
-    if (live.on) { $('liveLast').textContent = (ok ? '✓ ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : ''); if (!ok) beep(330, 160); liveCount(); }
+    if (live.on) { $('liveLast').textContent = (job && job.no ? 'Bài ' + job.no + ': ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : ''); if (!ok) beep(false); liveCount(); }
     else if (contOn() || (job && job.auto)) toast(msg, 2200);
   }
   /* ---------- phiếu chờ xem lại ---------- */
@@ -349,19 +350,47 @@
   /* ---------- quét liên tục bằng camera trong app ----------
      Mở camera ngay trong trang. App dò tờ phiếu trong từng khung hình; khi phiếu nằm trọn trong khung và đứng yên thì tự chụp, đọc,
      rồi chờ đưa phiếu khác vào. Việc tìm tên và lưu bài chạy ở nền như khi chụp ảnh. */
-  var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, hold: false, holdAt: 0, lost: 0, lastRes: null, best: null, tries: 0, n: 0, ac: null, small: null, snap: null, wake: null, force: false };
+  var live = { on: false, stream: null, timer: 0, prev: null, stable: 0, seenAt: 0, hold: false, holdAt: 0, doneC: null, lost: 0, lastRes: null, best: null, tries: 0, n: 0, small: null, snap: null, wake: null, force: false, ok: null, bad: null, bigT: 0, thumbs: [] };
   var LIVE_OK = !window.claude && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!OMR.find && !!document.getElementById('live');
-  function beep(f, ms) { try { var a = live.ac; if (!a) return; var o = a.createOscillator(), g = a.createGain(); o.frequency.value = f; g.gain.value = 0.2; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + ms / 1000); } catch (e) {} }
-  function liveMsg(t) { $('liveMsg').textContent = t; }
-  function liveCount() { $('liveCount').textContent = 'Đã quét ' + live.n + ' · đã chấm ' + doneCount() + '/' + (state.cls ? state.cls.students.length : 0) + (state.pend.length ? ' · cần xem lại ' + state.pend.length : ''); }
+  // Tiếng báo: phát bằng thẻ audio để điện thoại đang gạt im lặng vẫn nghe được (âm thanh tạo từ mã, không cần file).
+  function tone(freq, ms) {
+    var sr = 16000, n = Math.round(sr * ms / 1000), b = new Uint8Array(44 + n), dv = new DataView(b.buffer), i;
+    function w(o, t) { for (var k = 0; k < t.length; k++) b[o + k] = t.charCodeAt(k); }
+    w(0, 'RIFF'); dv.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true); dv.setUint32(28, sr, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, 'data'); dv.setUint32(40, n, true);
+    for (i = 0; i < n; i++) b[44 + i] = 128 + Math.round(115 * Math.min(1, i / 60, (n - i) / 500) * Math.sin(6.2832 * freq * i / sr));
+    return 'data:audio/wav;base64,' + toB64(b);
+  }
+  function sndInit() {                       // gọi trong lúc người dùng bấm nút, để các lần phát sau không bị trình duyệt chặn
+    if (live.ok) return;
+    try {
+      live.ok = new Audio(tone(1175, 220)); live.bad = new Audio(tone(311, 320));
+      [live.ok, live.bad].forEach(function (a) { a.muted = true; var p = a.play(); if (p && p.then) p.then(function () { a.pause(); a.currentTime = 0; a.muted = false; }, function () { a.muted = false; }); });
+    } catch (e) { live.ok = live.bad = null; }
+  }
+  function beep(good) {
+    try { var a = good ? live.ok : live.bad; if (a) { a.currentTime = 0; var p = a.play(); if (p && p.catch) p.catch(function () {}); } } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(good ? 90 : [70, 60, 70]); } catch (e) {}
+  }
+  // Ba trạng thái hiện bằng màu: chưa thấy phiếu (xám), thấy phiếu và đang chờ đứng yên (cam), đã chụp xong (xanh lá).
+  function liveState(st, msg) { var L = $('live'); L.classList.toggle('seen', st === 'seen'); L.classList.toggle('done', st === 'done'); $('liveMsg').textContent = msg; }
+  function liveCount() { $('liveCount').textContent = 'Đã chụp ' + live.n + ' · đã chấm ' + doneCount() + '/' + (state.cls ? state.cls.students.length : 0) + (state.pend.length ? ' · cần xem lại ' + state.pend.length : ''); }
+  function liveShown(n, url) {               // báo thật rõ là đã chụp: chớp màn hình, chữ to giữa màn hình, tiếng bíp, ảnh nhỏ của phiếu vừa chụp
+    var f = $('liveFlash'); f.style.opacity = '0.85'; setTimeout(function () { f.style.opacity = '0'; }, 130);
+    var big = $('liveBig'); big.textContent = '✓ Đã chụp bài số ' + n; big.hidden = false; clearTimeout(live.bigT); live.bigT = setTimeout(function () { big.hidden = true; }, 1100);
+    beep(true);
+    live.thumbs.push({ n: n, url: url }); live.thumbs = live.thumbs.slice(-4);
+    var box = $('liveThumbs'); box.textContent = '';
+    live.thumbs.forEach(function (t) { box.appendChild(el('span', null, [el('img', { src: t.url, alt: 'Phiếu bài số ' + t.n }), el('i', { text: String(t.n) })])); });
+  }
   function liveStart() {
     if (!ready()) return;
     if (!LIVE_OK) return toast('Trình duyệt này không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 5000);
-    try { var AC = window.AudioContext || window.webkitAudioContext; if (AC && !live.ac) live.ac = new AC(); if (live.ac && live.ac.resume) live.ac.resume(); } catch (e) {}
+    sndInit();
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).then(function (st) {
-      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false;
+      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = [];
       var v = $('liveVideo'); v.srcObject = st; var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
-      $('live').hidden = false; liveMsg('Đưa trọn tờ phiếu vào khung hình và giữ yên máy'); $('liveLast').textContent = ''; liveCount();
+      $('live').hidden = false; $('liveBig').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { live.wake = w; }, function () {}); } catch (e) {}
       live.timer = setTimeout(liveTick, 400);
     }, function (e) {
@@ -382,8 +411,10 @@
     var cx = cv.getContext('2d'); cx.clearRect(0, 0, cv.width, cv.height); if (!q) return;
     var k = Math.min(cw / W, ch / H) * dpr, ox = (cv.width - W * k) / 2, oy = (cv.height - H * k) / 2;
     cx.beginPath(); q.forEach(function (p, i) { var x = ox + p[0] * W * k, y = oy + p[1] * H * k; if (i) cx.lineTo(x, y); else cx.moveTo(x, y); }); cx.closePath();
-    cx.lineWidth = 4 * dpr; cx.strokeStyle = good ? '#22c55e' : '#ffffff'; cx.stroke();
+    cx.lineWidth = 5 * dpr; cx.strokeStyle = good ? '#22c55e' : '#f59e0b'; cx.stroke();
+    if (good) { cx.fillStyle = 'rgba(34,197,94,.16)'; cx.fill(); }
   }
+  function quadC(q) { return [(q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4]; }
   function liveTick() {
     if (!live.on) return;
     var v = $('liveVideo'), W = v.videoWidth, H = v.videoHeight;
@@ -394,33 +425,41 @@
     try { cx.drawImage(v, 0, 0, w, h); f = OMR.find(OMR.grayFromRGBA(cx.getImageData(0, 0, w, h).data, w, h), w, h); } catch (e) {}
     var q = f ? f.quad.map(function (p) { return [p[0] / w, p[1] / h]; }) : null, now = Date.now();
     if (!q) {
-      live.stable = 0; live.prev = null;
-      if (++live.lost >= 2 && live.hold) { live.hold = false; live.best = null; live.tries = 0; }
-      if (!live.hold && live.lost === 2) liveMsg('Đưa trọn tờ phiếu vào khung hình và giữ yên máy');
+      live.stable = 0; live.prev = null; live.seenAt = 0;
+      if (++live.lost >= 2 && live.hold) { live.hold = false; live.best = null; live.tries = 0; liveState('', 'Đưa phiếu tiếp theo vào khung hình'); }
+      else if (!live.hold && live.lost === 2) liveState('', 'Đưa trọn tờ phiếu vào khung hình');
     } else {
+      if (!live.seenAt) live.seenAt = now;
       live.lost = 0;
       var move = live.prev ? Math.max.apply(null, q.map(function (p, i) { return Math.max(Math.abs(p[0] - live.prev[i][0]), Math.abs(p[1] - live.prev[i][1])); })) : 1;
-      live.stable = move < 0.012 ? live.stable + 1 : 0; live.prev = q;
-      if (live.hold && now - live.holdAt > 3500) live.hold = false;     // phiếu vẫn nằm đó sau 3,5 giây: đọc lại, là phiếu cũ thì bỏ qua
-      if (!live.hold && (live.stable >= 2 || live.force)) liveGrab(v, W, H);
-      else if (!live.hold) liveMsg('Giữ yên máy…');
+      live.stable = move < 0.02 ? live.stable + 1 : 0; live.prev = q;
+      if (live.hold) {
+        // Vẫn giữ trạng thái "đã chụp" cho tới khi phiếu rời khung hình. Phiếu nằm lâu hoặc lệch hẳn chỗ cũ thì đọc lại: là phiếu khác mới chụp tiếp.
+        var qc = quadC(q), far = live.doneC && (Math.abs(qc[0] - live.doneC[0]) > 0.18 || Math.abs(qc[1] - live.doneC[1]) > 0.18);
+        if ((far || now - live.holdAt > 6000) && live.stable >= 2) liveGrab(v, W, H, true);
+      } else if (live.stable >= 2 || live.force || (now - live.seenAt > 1500 && move < 0.06)) liveGrab(v, W, H, false);   // cầm tay hơi rung vẫn chụp sau 1,5 giây
+      else liveState('seen', 'Thấy phiếu rồi. Giữ yên máy…');
     }
-    liveDraw(q, W, H, live.hold || live.stable >= 2);
+    liveDraw(q, W, H, live.hold);
     live.timer = setTimeout(liveTick, 150);
   }
-  function liveGrab(v, W, H) {
+  function liveGrab(v, W, H, recheck) {
     var c = live.snap || (live.snap = document.createElement('canvas')), force = live.force, r; c.width = W; c.height = H; live.force = false; live.stable = 0;
     try { c.getContext('2d').drawImage(v, 0, 0, W, H); r = readImage(c, W, H); } catch (e) { r = { ok: false }; }
-    if (!r.ok) { liveMsg('Chưa đọc rõ. Giữ yên máy, đủ sáng, thấy đủ 4 ô đen ở 4 góc'); return; }
+    if (!r.ok) { if (recheck) live.holdAt = Date.now(); else liveState('seen', 'Chưa đọc rõ: cần đủ sáng và thấy đủ 4 ô đen ở 4 góc'); return; }
     var res = buildResult(r.read), bad = relevantFlags(res).filter(function (f) { return f.kind !== 'erased'; }).length + (keyOf(res) ? 0 : 3);
+    if (live.lastRes && sameSheet(live.lastRes, res)) {       // vẫn là tờ vừa chụp
+      live.hold = true; live.holdAt = Date.now(); live.doneC = live.prev ? quadC(live.prev) : null; live.best = null; live.tries = 0;
+      liveState('done', '✓ Phiếu này đã chụp rồi (bài số ' + live.n + '). Đổi phiếu khác'); return;
+    }
+    live.hold = false;
     if (!live.best || bad < live.best.bad) live.best = { r: r, res: res, bad: bad };
-    if (live.best.bad > 0 && ++live.tries < 3 && !force) { liveMsg('Đang đọc lại cho rõ, giữ yên máy…'); return; }
-    var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0;
-    if (live.lastRes && sameSheet(live.lastRes, b.res)) { liveMsg('Phiếu này đã quét. Đưa phiếu tiếp theo vào'); return; }
-    live.lastRes = b.res; live.n++; beep(880, 110); liveCount();
-    liveMsg('Đã quét. Đưa phiếu tiếp theo vào');
-    var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Mã đề ' + (b.res.made || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
-    afterRead(b.r, { auto: true, live: true }, b.res);
+    if (live.best.bad > 0 && ++live.tries < 2 && !force) { liveState('seen', 'Đang đọc lại cho rõ. Giữ yên máy…'); return; }
+    var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0; live.doneC = live.prev ? quadC(live.prev) : null;
+    live.lastRes = b.res; live.n++; liveShown(live.n, b.r.url); liveCount();
+    liveState('done', '✓ ĐÃ CHỤP bài số ' + live.n + '. Đổi phiếu khác');
+    var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Bài ' + live.n + ': mã đề ' + (b.res.made || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
+    afterRead(b.r, { auto: true, live: true, no: live.n }, b.res);
   }
 
   /* ---------- màn hình xem lại một phiếu ---------- */
@@ -495,7 +534,7 @@
   }
   function updateReview() {
     var res = cur.res, g = grade(res), k = state.key, m = maxTN();
-    $('rvScore').textContent = g ? fmt(round1(g.tn + (res.tl || 0))) : '–';
+    $('rvScore').textContent = g ? fmt(round2(g.tn + (res.tl || 0))) : '–';
     $('rvParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · I: ' + g.n1 + '/' + k.n1 + ' · II: ' + g.n2 + ' ý · III: ' + g.n3 + '/' + k.n3 : 'Chưa có mã đề nên chưa tính điểm';
     var box = $('rvFlags'); box.textContent = '';
     var by = res.who ? res.who.by : null, other = by === 'lech' ? student(res.who.sbdStt) : null;
@@ -594,7 +633,7 @@
       else { var ti = state.tlImp && state.tlImp.map[s.stt]; cells.push(el('td', { colSpan: 4 }, [el('span', { className: 'pill ' + (elsewhere(s.stt) ? 'good' : 'idle'), text: elsewhere(s.stt) ? 'máy khác đã chấm' : (ti ? 'chưa chấm trắc nghiệm · tự luận ' + fmt(ti.v) : 'chưa chấm') })])); }
       tb.appendChild(el('tr', null, cells));
     });
-    $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 10) / 10) : '–'; $('sCol').textContent = col ? col.label : '–';
+    $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 100) / 100) : '–'; $('sCol').textContent = col ? col.label : '–';
     $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
     renderTl();
     var name = c ? c.fileName : '';
@@ -1198,7 +1237,7 @@
   if ($('btnLive')) {
     $('btnLive').addEventListener('click', liveStart);
     $('liveClose').addEventListener('click', liveStop);
-    $('liveShot').addEventListener('click', function () { live.force = true; live.hold = false; live.best = null; live.tries = 0; liveMsg('Đang chụp…'); });
+    $('liveShot').addEventListener('click', function () { live.force = true; live.hold = false; live.lastRes = null; live.best = null; live.tries = 0; liveState('seen', 'Đang chụp…'); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && live.on) liveStop(); });
   }
   $('btnPick').addEventListener('click', function () { $('fPick').click(); });
