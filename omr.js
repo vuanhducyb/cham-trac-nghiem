@@ -178,14 +178,14 @@
         var cnt = 0, err = 0, m, pt, hit;
         for (m = 0; m < inner.length; m++) {
           pt = mapH(H, B[inner[m]][0], B[inner[m]][1]);
-          hit = nearest(blobs, pt[0], pt[1], am * 0.35, am * 2.8, 0.55 * side);
+          hit = nearest(blobs, pt[0], pt[1], am * 0.35, am * 2.8, 1.1 * side);        // giấy cong: ô giữa có thể lệch gần một ô so với vị trí tính từ 4 góc
           if (hit) { cnt++; err += hit.d; }
         }
         if (cnt < 3) continue;
         var small = 0;
         for (m = 0; m < TPL.small.length; m++) {
           pt = mapH(H, TPL.small[m][0], TPL.small[m][1]);
-          hit = nearest(blobs, pt[0], pt[1], am * 0.08, am * 0.75, 0.5 * side);
+          hit = nearest(blobs, pt[0], pt[1], am * 0.08, am * 0.75, 0.7 * side);
           if (hit) { small++; err += hit.d; }
         }
         var score = cnt * 4 + small - err / (side * 10);
@@ -321,23 +321,38 @@
     var loc = locate(blobs, w, h);
     if (!loc) return fail('no_sheet', 'Không nhận ra phiếu. Cần thấy rõ 4 ô đen ở 4 góc và chụp trọn tờ phiếu.');
 
-    // khớp toàn bộ 31 ô định vị rồi tính lại phép chiếu
-    var H = loc.H, am = loc.am, pairs = [], pass, i;
-    for (pass = 0; pass < 2; pass++) {
-      pairs = [];
+    // Khớp 31 ô định vị theo hai bước để chịu được giấy cong, vênh:
+    // (1) 8 ô lớn (dễ nhận, khó nhầm) với khoảng dò rộng, tính lại phép chiếu và đo độ lệch tại từng ô lớn;
+    // (2) dùng độ lệch đó để đoán vị trí 23 ô nhỏ rồi mới dò, nhờ vậy khoảng dò hẹp, không bắt nhầm sang ô tô của học sinh.
+    var H = loc.H, am = loc.am, side = Math.sqrt(am), pairs = [], i, m;
+    function lean(list, X, Y) {            // độ lệch nội suy từ các ô đã khớp (cùng công thức với bước nắn ảnh)
+      var sw = 0, sx = 0, sy = 0;
+      for (var t = 0; t < list.length; t++) { var dx = list[t].X - X, dy = list[t].Y - Y, q = dx * dx + dy * dy + 36, wt = 1 / (q * q); sw += wt; sx += wt * list[t].rx; sy += wt * list[t].ry; }
+      return sw ? [sx / sw, sy / sw] : [0, 0];
+    }
+    function withRes(list) { return list.map(function (q) { var pr = mapH(H, q.X, q.Y); return { X: q.X, Y: q.Y, x: q.x, y: q.y, big: q.big, rx: q.x - pr[0], ry: q.y - pr[1] }; }); }
+    var bigs = [];
+    for (i = 0; i < NBIG; i++) {
+      var pb = mapH(H, MARKS[i][0], MARKS[i][1]), hb = nearest(blobs, pb[0], pb[1], am * 0.35, am * 2.8, 1.1 * side);
+      if (hb) bigs.push({ X: MARKS[i][0], Y: MARKS[i][1], x: hb.b.x, y: hb.b.y, big: true });
+    }
+    if (bigs.length >= 6) { var Hb = fitH(bigs.map(function (q) { return [q.X, q.Y]; }), bigs.map(function (q) { return [q.x, q.y]; }), L); if (Hb) H = Hb; }
+    var bigRes = withRes(bigs);
+    for (var pass = 0; pass < 2; pass++) {
+      var known = pass ? withRes(pairs) : bigRes; pairs = [];
       for (i = 0; i < MARKS.length; i++) {
-        var big = i < NBIG, ex = big ? am : am / 4, p = mapH(H, MARKS[i][0], MARKS[i][1]);
-        var hit = nearest(blobs, p[0], p[1], ex * 0.3, ex * 3, (pass ? 0.45 : 0.7) * Math.sqrt(am));
+        var big = i < NBIG, ex = big ? am : am / 4, p = mapH(H, MARKS[i][0], MARKS[i][1]), ln = lean(known, MARKS[i][0], MARKS[i][1]);
+        var hit = nearest(blobs, p[0] + ln[0], p[1] + ln[1], big ? am * 0.35 : ex * 0.3, big ? am * 2.8 : ex * 3, (pass ? 0.45 : 0.6) * side);
         if (hit) pairs.push({ X: MARKS[i][0], Y: MARKS[i][1], x: hit.b.x, y: hit.b.y, big: big });
       }
       if (pairs.length < 10) return fail('few_marks', 'Phiếu bị che hoặc mờ: chỉ thấy ' + pairs.length + '/31 ô định vị. Hãy chụp lại.');
       var H2 = fitH(pairs.map(function (q) { return [q.X, q.Y]; }), pairs.map(function (q) { return [q.x, q.y]; }), L);
       if (H2) H = H2;
     }
-    var res = [], scale = Math.sqrt(am) / TPL.bigSize, worst = 0;
+    var res = [], scale = side / TPL.bigSize, worst = 0;
     for (i = 0; i < pairs.length; i++) {
       var pr = mapH(H, pairs[i].X, pairs[i].Y), rx = pairs[i].x - pr[0], ry = pairs[i].y - pr[1], e = Math.sqrt(rx * rx + ry * ry) / scale;
-      if (e > 7) continue;                     // khớp nhầm
+      if (e > 14) continue;                    // khớp nhầm (giấy cong thật thì lệch cũng không quá cỡ này)
       if (e > worst) worst = e;
       res.push({ X: pairs[i].X, Y: pairs[i].Y, rx: rx, ry: ry });
     }
