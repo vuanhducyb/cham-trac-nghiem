@@ -130,7 +130,7 @@
       function apply() {
         state.cls = { fileName: file.name, b64: toB64(u8), lop: gb.lop, isXls: gb.isXls, columns: gb.columns,
           students: gb.students.map(function (s) { return { r: s.r, stt: s.stt, name: s.name }; }) };
-        state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); });
+        state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); });
         persist(); renderAll();
         if (!gb.isXls) toast('File này không phải .xls 97-2003: khi lưu sẽ mất định dạng. Nên dùng file .xls tải từ vnEdu.', 6000);
       }
@@ -299,6 +299,7 @@
     });
   }
   function commit(res, url) {
+    tlFill(res);
     if (state.remote) res.sent = false;            // máy chụp: đánh dấu chưa gửi về máy nạp dữ liệu
     state.results[res.stt] = res; lastSaved = [res.stt].concat(lastSaved.filter(function (s) { return s !== res.stt; })).slice(0, 6);
     if (url) { imgs[res.stt] = url; idbDo('readwrite', function (st) { st.put(url, String(res.stt)); }); }
@@ -590,11 +591,12 @@
       var cells = [el('td', { className: 'num', text: String(s.stt) }),
         el('td', { className: 'l nm' }, [name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
       if (r) cells.push(el('td', { className: 'num', text: r.made }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
-      else cells.push(el('td', { colSpan: 4 }, [el('span', { className: 'pill ' + (elsewhere(s.stt) ? 'good' : 'idle'), text: elsewhere(s.stt) ? 'máy khác đã chấm' : 'chưa chấm' })]));
+      else { var ti = state.tlImp && state.tlImp.map[s.stt]; cells.push(el('td', { colSpan: 4 }, [el('span', { className: 'pill ' + (elsewhere(s.stt) ? 'good' : 'idle'), text: elsewhere(s.stt) ? 'máy khác đã chấm' : (ti ? 'chưa chấm trắc nghiệm · tự luận ' + fmt(ti.v) : 'chưa chấm') })])); }
       tb.appendChild(el('tr', null, cells));
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 10) / 10) : '–'; $('sCol').textContent = col ? col.label : '–';
     $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); $('btnSave').disabled = !(cnt && col) || !!state.remote; $('btnReset').disabled = !localCount();
+    renderTl();
     var name = c ? c.fileName : '';
     $('saveNote').textContent = !c ? '' : state.remote ? 'Máy này đang ghép với máy tính: file sổ điểm nằm trên máy tính, thầy cô bấm lưu điểm ở máy tính.' : (window.claude && window.claude.use && !/\.xlsx$/i.test(name))
       ? 'File lưu ra là chính file ' + name + ' đã có thêm điểm, đặt trong một file .zip (ứng dụng Claude chưa cho tải thẳng đuôi .xls). Bấm vào file .zip trong ứng dụng Tệp để lấy file sổ điểm.'
@@ -628,7 +630,12 @@
     });
   }
   function saveGradebook(sure) {
-    if (sure !== true && state.pend && state.pend.length) { ask('Còn ' + state.pend.length + ' phiếu chờ xem lại (ở thẻ Chấm bài) chưa được tính điểm. Vẫn lưu file sổ điểm?', 'Vẫn lưu').then(function (y) { if (y) saveGradebook(true); }); return; }
+    if (sure !== true) {
+      var warn = [], noTn = state.tlImp ? Object.keys(state.tlImp.map).filter(function (k) { return !state.results[k]; }).length : 0;
+      if (state.pend && state.pend.length) warn.push('còn ' + state.pend.length + ' phiếu chờ xem lại (ở thẻ Chấm bài) chưa được tính điểm');
+      if (noTn) warn.push(noTn + ' em đã có điểm tự luận nhưng chưa chấm trắc nghiệm nên chưa có điểm ghi vào sổ');
+      if (warn.length) { ask('Lưu ý: ' + warn.join('; ') + '. Vẫn lưu file sổ điểm?', 'Vẫn lưu').then(function (y) { if (y) saveGradebook(true); }); return; }
+    }
     var edits = [];
     state.cls.students.forEach(function (s) { var r = state.results[s.stt], t = r ? total(r) : null; if (t !== null) edits.push({ r: s.r, c: state.col, v: t }); });
     if (state.remote) return toast('File sổ điểm nằm trên máy tính. Hãy bấm lưu điểm ở máy tính.');
@@ -668,6 +675,104 @@
     ask('Xoá toàn bộ ' + localCount() + ' bài đã chấm' + (state.pend && state.pend.length ? ' và ' + state.pend.length + ' phiếu chờ xem lại' : '') + (state.remote ? ' trên máy này' : ' của lớp này') + '? Sổ điểm và đáp án vẫn giữ.', 'Xoá kết quả').then(function (y) {
       if (!y) return; Object.keys(state.results).forEach(function (k) { linkSend({ t: 'delete', stt: Number(k) }); }); state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
     });
+  }
+
+  /* ---------- nạp điểm tự luận từ app Chấm Tự Luận ----------
+     App Chấm Tự Luận chạy trong Claude (AI chấm bằng tài khoản Claude của thầy cô). Điểm tự luận chuyển sang đây bằng file sao lưu .json
+     của app đó (nút "Tải file sao lưu"). Ghép theo lớp và họ tên. Bài chưa có tên thì thầy cô tự chọn học sinh: app không tự ghép theo thứ tự. */
+  var tlData = null, tlSel = {};
+  function tlNum(v) { var n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : 0; }
+  function tlExam(ex) {
+    var qs = Array.isArray(ex.questions) ? ex.questions : [], k = Math.round(tlNum(ex.pick)), bank = k > 0 && k < qs.length;
+    var maxs = qs.map(function (q) { return (q.criteria || []).reduce(function (a, c) { return a + tlNum(c.points); }, 0); }).sort(function (x, y) { return y - x; }).slice(0, bank ? k : qs.length);
+    return { qs: qs, bank: bank, max: Math.round(maxs.reduce(function (a, b) { return a + b; }, 0) * 100) / 100 };
+  }
+  function tlScore(ex, r) {              // tính như app Chấm Tự Luận: cộng điểm từng ý của những câu học sinh làm, mỗi ý không quá điểm tối đa
+    var info = tlExam(ex), ass = Array.isArray(r.assigned) ? r.assigned : [], sum = 0;
+    info.qs.forEach(function (q) {
+      if (info.bank && ass.indexOf(q.id) < 0) return;
+      (q.criteria || []).forEach(function (c) { sum += Math.min(Math.max(tlNum(r.scores && r.scores[q.id] && r.scores[q.id][c.id]), 0), tlNum(c.points)); });
+    });
+    return Math.round(sum * 100) / 100;
+  }
+  function tlFill(res) { var m = state.tlImp && state.tlImp.map[res.stt]; if (m && (res.tl === null || res.tl === undefined)) res.tl = m.v; }
+  function tlClsKey(c) { return fold(String(c || '').replace(/l[ớo]p/i, '')).replace(/ /g, ''); }
+  function tlLoad(file) {
+    if (state.remote) return toast('Điểm tự luận nạp ở máy tính, nơi có file sổ điểm.');
+    if (!state.cls) return toast('Hãy nạp sổ điểm của lớp trước.');
+    readFile(file).then(function (u8) {
+      var d = null; try { d = JSON.parse(new TextDecoder('utf-8').decode(u8)); } catch (e) {}
+      if (!d || d.app !== 'cham-tu-luan' || !Array.isArray(d.results) || !Array.isArray(d.exams)) return toast('Đây không phải file sao lưu của app Chấm Tự Luận (file .json tải bằng nút "Tải file sao lưu").', 6000);
+      var exams = d.exams.filter(function (e) { return e && e.id && d.results.some(function (r) { return r && r.examId === e.id; }); });
+      if (!exams.length) return toast('File sao lưu này chưa có bài tự luận nào được chấm.', 5000);
+      tlData = { exams: exams, results: d.results.filter(function (r) { return r && r.examId; }) };
+      var mine = tlClsKey(state.cls.lop), count = function (e, onlyMine) { return tlData.results.filter(function (r) { return r.examId === e.id && (!onlyMine || tlClsKey(r.cls) === mine); }).length; };
+      var best = exams.slice().sort(function (x, y) { return (count(y, true) - count(x, true)) || (count(y) - count(x)) || ((y.updatedAt || 0) - (x.updatedAt || 0)); })[0];
+      tlOpen(best.id, null);
+    }).catch(function () { toast('Không đọc được file này.'); });
+  }
+  function tlRows(exId, cls) { return tlData.results.filter(function (r) { return r.examId === exId && tlClsKey(r.cls) === tlClsKey(cls); }).sort(function (x, y) { return (tlNum(x.stt) - tlNum(y.stt)) || ((x.updatedAt || 0) - (y.updatedAt || 0)); }); }
+  function tlGuess(name) {               // tìm học sinh trong sổ điểm theo họ tên ghi ở bài tự luận
+    var t = fold(name); if (!t) return null;
+    var same = state.cls.students.filter(function (s) { return fold(s.name) === t; });
+    if (same.length === 1) return { stt: same[0].stt, exact: true };
+    if (same.length > 1) return null;    // trùng họ tên: để thầy cô chọn
+    var m = matchName(name); return m && m.sure ? { stt: m.stt, exact: false } : null;
+  }
+  function tlOpen(exId, cls) {
+    var ex = tlData.exams.filter(function (e) { return e.id === exId; })[0], mine = tlClsKey(state.cls.lop);
+    var classes = []; tlData.results.forEach(function (r) { if (r.examId === exId && !classes.some(function (c) { return tlClsKey(c) === tlClsKey(r.cls); })) classes.push(r.cls || ''); });
+    if (cls === null) cls = classes.filter(function (c) { return tlClsKey(c) === mine; })[0]; if (cls === undefined) cls = classes[0];
+    var se = $('tlExam'); se.textContent = ''; tlData.exams.forEach(function (e) { se.appendChild(el('option', { value: e.id, text: e.title || 'Bài kiểm tra' })); }); se.value = exId;
+    var sc = $('tlCls'); sc.textContent = ''; classes.forEach(function (c) { sc.appendChild(el('option', { value: c, text: c ? 'Lớp ' + c : '(chưa ghi lớp)' })); }); sc.value = cls;
+    tlSel = {}; var used = {};
+    tlRows(exId, cls).forEach(function (r) { var g = tlGuess(r.student); if (g && !used[g.stt]) { tlSel[r.id] = { stt: g.stt, how: g.exact ? 'ten' : 'gan' }; used[g.stt] = true; } else tlSel[r.id] = { stt: null, how: g ? 'trung' : '' }; });
+    tlRender(); $('tlPanel').hidden = false; $('tlPanel').querySelector('.body').scrollTop = 0;
+  }
+  function tlRender() {
+    var exId = $('tlExam').value, cls = $('tlCls').value, ex = tlData.exams.filter(function (e) { return e.id === exId; })[0], info = tlExam(ex), rows = tlRows(exId, cls);
+    var cnt = {}; rows.forEach(function (r) { var k = tlSel[r.id] && tlSel[r.id].stt; if (k !== null && k !== undefined) cnt[k] = (cnt[k] || 0) + 1; });
+    var done = rows.filter(function (r) { return tlSel[r.id] && tlSel[r.id].stt !== null; }).length, dup = Object.keys(cnt).filter(function (k) { return cnt[k] > 1; }).length, tn = maxTN();
+    var notes = [rows.length + ' bài tự luận · đã ghép ' + done + ' · chưa ghép ' + (rows.length - done) + '.'];
+    if (tlClsKey(cls) !== tlClsKey(state.cls.lop)) notes.push('Lưu ý: bài tự luận ghi lớp ' + (cls || '(trống)') + ', còn sổ điểm đang mở là lớp ' + state.cls.lop + '.');
+    if (tn !== null) notes.push('Điểm tối đa: trắc nghiệm ' + fmt(tn) + ' + tự luận ' + fmt(info.max) + ' = ' + fmt(Math.round((tn + info.max) * 100) / 100) + '.');
+    $('tlInfo').textContent = notes.join(' ');
+    $('tlWarn').hidden = !dup; $('tlWarn').textContent = dup ? 'Có học sinh đang được chọn cho hai bài tự luận (dòng tô đỏ). Mỗi học sinh chỉ ghép một bài.' : '';
+    $('btnTlApply').disabled = !done || !!dup; $('btnTlApply').textContent = done ? 'Ghi điểm tự luận cho ' + done + ' học sinh' : 'Ghi điểm tự luận';
+    var box = $('tlList'); box.textContent = '';
+    rows.forEach(function (r) {
+      var cur = tlSel[r.id] || { stt: null, how: '' }, sel = el('select', { 'aria-label': 'Học sinh của bài số ' + (r.stt || '') });
+      sel.appendChild(el('option', { value: '', text: 'Chưa ghép' }));
+      state.cls.students.forEach(function (s) { sel.appendChild(el('option', { value: String(s.stt), text: s.stt + '. ' + s.name })); });
+      sel.value = cur.stt === null ? '' : String(cur.stt);
+      sel.addEventListener('change', function () { tlSel[r.id] = { stt: sel.value === '' ? null : parseInt(sel.value, 10), how: 'tay' }; tlRender(); });
+      var tag = cur.stt === null ? (cur.how === 'trung' ? 'trùng tên với bài khác, thầy cô chọn' : (r.student ? 'không thấy tên này trong sổ điểm' : 'bài chưa có tên, thầy cô chọn')) : cur.how === 'ten' ? 'khớp họ tên' : cur.how === 'gan' ? 'tên gần giống, thầy cô kiểm tra' : 'thầy cô chọn';
+      box.appendChild(el('div', { className: 'tlrow' + (cur.stt !== null && cnt[cur.stt] > 1 ? ' bad' : cur.stt === null || cur.how === 'gan' ? ' ask' : '') }, [
+        el('div', { className: 'tlhead' }, [el('b', { text: 'Bài số ' + (r.stt || '?') }), el('span', { className: 'nm', text: r.student || '(chưa có tên)' }), el('span', { className: 'sc num', text: fmt(tlScore(ex, r)) })]),
+        sel, el('small', { text: tag })]));
+    });
+  }
+  function tlApply() {
+    var exId = $('tlExam').value, cls = $('tlCls').value, ex = tlData.exams.filter(function (e) { return e.id === exId; })[0], rows = tlRows(exId, cls), map = {}, n = 0;
+    rows.forEach(function (r) { var k = tlSel[r.id] && tlSel[r.id].stt; if (k !== null && k !== undefined) { map[k] = { v: tlScore(ex, r), n: r.stt || null }; n++; } });
+    if (!n) return;
+    tlClear(true);
+    state.tlImp = { title: ex.title || 'Bài kiểm tra', cls: cls, at: Date.now(), max: tlExam(ex).max, total: rows.length, map: map };
+    Object.keys(map).forEach(function (k) { if (state.results[k]) state.results[k].tl = map[k].v; });
+    persist(); $('tlPanel').hidden = true; tlData = null; renderAll();
+    toast('Đã ghi điểm tự luận cho ' + n + ' học sinh.' + (rows.length > n ? ' Còn ' + (rows.length - n) + ' bài tự luận chưa ghép.' : ''), 5000);
+  }
+  function tlClear(quiet) {              // bỏ điểm tự luận đã nạp; điểm thầy cô tự sửa tay sau đó thì giữ nguyên
+    var old = state.tlImp; if (!old) return;
+    Object.keys(old.map).forEach(function (k) { var r = state.results[k]; if (r && r.tl === old.map[k].v) r.tl = null; });
+    state.tlImp = null; if (!quiet) { persist(); renderAll(); toast('Đã bỏ điểm tự luận đã nạp.'); }
+  }
+  function renderTl() {
+    if (!$('tlBox')) return;
+    $('tlBox').hidden = !state.cls || !!state.remote; var t = state.tlImp;
+    $('btnTlClear').hidden = !t; $('btnTl').textContent = t ? 'Nạp lại điểm tự luận' : 'Nạp điểm tự luận';
+    $('tlNote').textContent = t ? 'Đã nạp điểm tự luận của ' + Object.keys(t.map).length + '/' + t.total + ' bài (đề "' + t.title + '"' + (t.cls ? ', lớp ' + t.cls : '') + '). Điểm ghi vào sổ = trắc nghiệm + tự luận.'
+      : 'Lấy điểm từ app Chấm Tự Luận trong Claude: ở app đó vào mục Đề & đáp án, bấm "Tải file sao lưu", rồi chọn file .json đó ở đây.';
   }
 
   /* ---------- tự nhận tên học sinh bằng AI ----------
@@ -921,6 +1026,7 @@
       if (!c._ok) return;
       if (m.t === 'result') {
         var r = cleanRes(m.res); if (!r) return;
+        tlFill(r);
         state.results[r.stt] = r; lastSaved = [r.stt].concat(lastSaved.filter(function (s) { return s !== r.stt; })).slice(0, 6);
         persist(); try { c.send({ t: 'ack', stt: r.stt }); } catch (e) {} renderAll();
       } else if (m.t === 'img') {
@@ -951,7 +1057,7 @@
     var go = function () {
       kill(pair.peer); pair.peer = null; pair.conns = []; state.pair = null;
       if (!state.dev) state.dev = randCode(16);
-      state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
+      state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbDo('readwrite', function (st) { st.clear(); });
       persist(); renderAll(); setTab('setup'); linkOpen();
     };
@@ -963,7 +1069,7 @@
     var unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
     var go = function () {
       clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
-      state.remote = null; state.cls = null; state.key = null; state.col = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
+      state.remote = null; state.cls = null; state.key = null; state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbDo('readwrite', function (st) { st.clear(); }); persist(); renderAll();
     };
     if (unsent) ask('Còn ' + unsent + ' bài chưa gửi về máy tính. Ngắt ghép sẽ mất các bài này. Vẫn ngắt?', 'Ngắt ghép').then(function (y) { if (y) go(); });
@@ -1112,6 +1218,15 @@
   $('btnDetail').addEventListener('click', saveDetail);
   $('btnCopy').addEventListener('click', copyScores);
   $('btnReset').addEventListener('click', resetResults);
+  if ($('tlBox')) {
+    $('btnTl').addEventListener('click', function () { if (!state.cls) return toast('Hãy nạp sổ điểm của lớp trước.'); $('fTl').click(); });
+    $('fTl').addEventListener('change', function (e) { if (e.target.files[0]) tlLoad(e.target.files[0]); e.target.value = ''; });
+    $('btnTlClear').addEventListener('click', function () { ask('Bỏ điểm tự luận đã nạp? Điểm trắc nghiệm vẫn giữ.', 'Bỏ điểm tự luận').then(function (y) { if (y) tlClear(false); }); });
+    $('tlExam').addEventListener('change', function () { tlOpen($('tlExam').value, null); });
+    $('tlCls').addEventListener('change', function () { tlOpen($('tlExam').value, $('tlCls').value); });
+    $('btnTlApply').addEventListener('click', tlApply);
+    $('tlClose').addEventListener('click', function () { $('tlPanel').hidden = true; tlData = null; });
+  }
   if ($('aiCard')) {
     $('btnAiSave').addEventListener('click', aiSave);
     $('btnAiOff').addEventListener('click', function () { state.ai = null; $('aiKey').value = ''; persist(); renderAll(); toast('Đã tắt tự nhận tên và xoá khoá khỏi máy này.'); });

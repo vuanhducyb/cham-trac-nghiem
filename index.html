@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_007">
+<meta name="ctn-ver" content="v_008">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -161,6 +161,16 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .recent button:first-child{border-top:0}
 .recent .nm{flex:1;overflow-wrap:anywhere}
 .recent .sc{font-weight:700}
+.tlbox{display:flex;flex-direction:column;gap:8px}
+.tllist{display:flex;flex-direction:column;gap:8px}
+.tlrow{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.tlrow.ask{border-color:var(--warn);background:var(--warn-bg)}
+.tlrow.bad{border-color:var(--bad);background:var(--bad-bg)}
+.tlhead{display:flex;align-items:baseline;gap:8px}
+.tlhead .nm{flex:1;overflow-wrap:anywhere}
+.tlhead .sc{font-weight:700}
+.tlrow select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:0 10px}
+.tlrow small{font-size:12px;color:var(--muted)}
 .check{display:flex;align-items:flex-start;gap:10px;font-size:14px;line-height:1.4;cursor:pointer}
 .check input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--accent)}
 .pend button{align-items:center}
@@ -229,6 +239,11 @@ td.tot{font-weight:700}
     <thead><tr><th>TT</th><th class="l">Họ và tên</th><th>Mã</th><th>TN</th><th>TL</th><th>Điểm</th></tr></thead>
     <tbody id="tbody"><tr><td colspan="6" class="l muted">Chưa nạp sổ điểm.</td></tr></tbody>
   </table></div>
+  <div class="tlbox" id="tlBox" hidden>
+    <div class="two"><button class="btn" id="btnTl">Nạp điểm tự luận</button><button class="btn" id="btnTlClear" hidden>Bỏ điểm tự luận</button></div>
+    <input class="vh" type="file" id="fTl" accept=".json,application/json">
+    <p class="note" id="tlNote"></p>
+  </div>
   <div class="acts">
     <button class="btn primary big" id="btnSave" disabled>Lưu điểm vào file sổ điểm</button>
     <p class="note" id="saveNote"></p>
@@ -284,6 +299,17 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 .toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:500;z-index:80;max-width:88%;text-align:center}
 .toast[hidden]{display:none}
 </style>
+<div class="panel" id="tlPanel" hidden role="dialog" aria-modal="true" aria-labelledby="tlTitle">
+  <div class="head"><h2 id="tlTitle">Ghép điểm tự luận</h2><button class="btn" id="tlClose">Đóng</button></div>
+  <div class="body"><div class="wrap">
+    <div class="field"><label for="tlExam">Đề</label><select id="tlExam"></select></div>
+    <div class="field"><label for="tlCls">Lớp</label><select id="tlCls"></select></div>
+    <p class="note" id="tlInfo"></p>
+    <div class="alert bad" id="tlWarn" hidden></div>
+    <div class="tllist" id="tlList"></div>
+  </div></div>
+  <div class="foot"><button class="btn primary full" id="btnTlApply" disabled>Ghi điểm tự luận</button></div>
+</div>
 <div id="live" hidden role="dialog" aria-modal="true" aria-label="Quét liên tục bằng camera">
   <video id="liveVideo" playsinline muted autoplay></video>
   <canvas id="liveOv"></canvas>
@@ -315,11 +341,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=12964a7c"></script>
-<script src="peerjs.min.js?v=12964a7c"></script>
-<script src="qrcode.js?v=12964a7c"></script>
-<script src="omr.js?v=12964a7c"></script>
-<script src="xls.js?v=12964a7c"></script>
-<script src="app.js?v=12964a7c"></script>
+<script src="xlsx.full.min.js?v=65a846cd"></script>
+<script src="peerjs.min.js?v=65a846cd"></script>
+<script src="qrcode.js?v=65a846cd"></script>
+<script src="omr.js?v=65a846cd"></script>
+<script src="xls.js?v=65a846cd"></script>
+<script src="app.js?v=65a846cd"></script>
 </body>
 </html>
