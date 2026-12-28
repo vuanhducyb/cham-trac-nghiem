@@ -118,7 +118,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
       <label for="pt3">Phần III, mỗi câu đúng</label><input id="pt3" inputmode="decimal" class="num" value="0,5">
     </div>
     <p class="state num" id="ptMax">Điểm trắc nghiệm tối đa: chưa có đáp án</p>
-    <p class="note">Điểm tự luận nhập ở thẻ Bảng điểm. Điểm ghi vào sổ = trắc nghiệm + tự luận, làm tròn đến một chữ số thập phân.</p>
+    <p class="note">Điểm tự luận nhập ở thẻ Bảng điểm. Điểm ghi vào sổ = trắc nghiệm + tự luận, giữ nguyên, không làm tròn. Sổ điểm chung có cột TN và TL riêng thì ghi riêng từng cột.</p>
   </div>
   <div class="step" id="aiCard" hidden>
     <header><h2>Tự nhận tên học sinh</h2></header>
@@ -159,7 +159,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
       <button class="btn danger" id="btnLinkStop">Ngắt ghép</button>
     </div>
   </div>
-  <p class="note" id="sbdNote">Trên phiếu, học sinh tô số báo danh bằng số thứ tự của mình trong sổ điểm (ví dụ thứ tự 7 thì tô 07). Tô sai hoặc quên tô, thầy cô vẫn chọn được tên khi chấm.</p>
+  <p class="note" id="sbdNote">Sổ điểm chung có cột số báo danh: app tìm học sinh theo đúng số báo danh tô trên phiếu. Sổ vnEdu không có số báo danh: học sinh tô số thứ tự của mình (thứ tự 7 thì tô 07), hoặc bật đọc tên. Tô sai hoặc quên tô, thầy cô vẫn chọn được tên khi chấm.</p>
   <p class="note" id="verNote" style="text-align:center;opacity:.7"></p>
   <button class="btn primary big" id="btnStart" disabled>Bắt đầu chấm</button>
 </section>
@@ -402,11 +402,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=15ab42dd"></script>
-<script src="peerjs.min.js?v=15ab42dd"></script>
-<script src="qrcode.js?v=15ab42dd"></script>
-<script src="omr.js?v=15ab42dd"></script>
-<script src="xls.js?v=15ab42dd"></script>
-<script src="app.js?v=15ab42dd"></script>
+<script src="xlsx.full.min.js?v=7a80a5b4"></script>
+<script src="peerjs.min.js?v=7a80a5b4"></script>
+<script src="qrcode.js?v=7a80a5b4"></script>
+<script src="omr.js?v=7a80a5b4"></script>
+<script src="xls.js?v=7a80a5b4"></script>
+<script src="app.js?v=7a80a5b4"></script>
 </body>
 </html>
