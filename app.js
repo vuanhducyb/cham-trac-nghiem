@@ -7,7 +7,7 @@
   var dlPromise = (window.claude && window.claude.use) ? window.claude.use('downloads') : null;
   var IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   // ghép hai máy: chỉ có ở bản chạy độc lập, khi trang đã nạp thư viện PeerJS và thư viện vẽ mã QR
-  var CAN_PAIR = !window.claude && !!window.Peer && !!window.qrcode && !!window.RTCPeerConnection;
+  var CAN_PAIR = !window.claude && !!window.Peer && !!window.qrcode && !!window.RTCPeerConnection && !!document.getElementById('pairCard');
   var pair = { peer: null, conns: [], status: 'off', err: '' };      // máy này nạp dữ liệu, chờ điện thoại ghép vào
   var link = { peer: null, conn: null, status: 'off', timer: 0 };     // máy này chỉ chụp phiếu, nối tới máy nạp dữ liệu
   var DL_OK = 'gif png jpg jpeg webp mp4 webm txt json md docx pptx epub csv ttf html svg pdf xlsx zip'.split(' ');
@@ -96,7 +96,7 @@
   /* ---------- thẻ Thiết lập ---------- */
   function renderSetup() {
     var c = state.cls, k = state.key, rm = !!state.remote;
-    ['st1', 'st2', 'st3', 'st4', 'sbdNote'].forEach(function (id) { $(id).hidden = rm; });
+    ['st1', 'st2', 'st3', 'st4', 'sbdNote'].forEach(function (id) { if ($(id)) $(id).hidden = rm; });
     renderPair();
     $('libErr').hidden = !!window.XLSX;
     $('st1').classList.toggle('done', !!c); $('st1note').hidden = !!c; $('st1state').hidden = !c;
@@ -210,8 +210,8 @@
     $('scanNeed').hidden = ok; $('btnCam').disabled = $('btnPick').disabled = !ok;
     $('progTxt').textContent = d + '/' + n; $('progBar').style.width = (n ? 100 * d / n : 0) + '%';
     var mine = localCount(), unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
-    $('sendNote').hidden = !(state.remote && mine);
-    if (state.remote && mine) $('sendNote').textContent = unsent ? 'Còn ' + unsent + ' bài chưa gửi về máy tính. Bài sẽ tự gửi khi nối lại.' : 'Đã gửi về máy tính ' + mine + '/' + mine + ' bài chấm trên máy này.';
+    if ($('sendNote')) $('sendNote').hidden = !(state.remote && mine);
+    if ($('sendNote') && state.remote && mine) $('sendNote').textContent = unsent ? 'Còn ' + unsent + ' bài chưa gửi về máy tính. Bài sẽ tự gửi khi nối lại.' : 'Đã gửi về máy tính ' + mine + '/' + mine + ' bài chấm trên máy này.';
     var box = $('recent'); box.textContent = '';
     var list = lastSaved.filter(function (s) { return state.results[s]; });
     $('recent').hidden = $('recentH').hidden = !list.length;
@@ -622,7 +622,8 @@
     });
   }
   function renderPair() {
-    var card = $('pairCard'); card.hidden = !CAN_PAIR && !state.remote;
+    var card = $('pairCard'); if (!card) return;
+    card.hidden = !CAN_PAIR && !state.remote;
     if (card.hidden) return;
     var host = !!(state.pair && state.pair.on), rm = !!state.remote;
     $('pairIdle').hidden = $('pairNote').hidden = host || rm; $('pairHost').hidden = !host || rm; $('pairRemote').hidden = !rm;
@@ -694,11 +695,13 @@
   $('btnDetail').addEventListener('click', saveDetail);
   $('btnCopy').addEventListener('click', copyScores);
   $('btnReset').addEventListener('click', resetResults);
-  $('btnPairHost').addEventListener('click', pairStart);
-  $('btnPairStop').addEventListener('click', pairStop);
-  $('btnPairJoin').addEventListener('click', function () { $('pairJoinBox').hidden = $('btnPairGo').hidden = false; $('pairCodeIn').focus(); });
-  $('btnPairGo').addEventListener('click', function () { linkJoin($('pairCodeIn').value); });
-  $('btnLinkStop').addEventListener('click', linkStop);
+  if ($('pairCard')) {
+    $('btnPairHost').addEventListener('click', pairStart);
+    $('btnPairStop').addEventListener('click', pairStop);
+    $('btnPairJoin').addEventListener('click', function () { $('pairJoinBox').hidden = $('btnPairGo').hidden = false; $('pairCodeIn').focus(); });
+    $('btnPairGo').addEventListener('click', function () { linkJoin($('pairCodeIn').value); });
+    $('btnLinkStop').addEventListener('click', linkStop);
+  }
 
   // chạy độc lập qua https: đăng ký bộ nhớ đệm để mở được app khi mất mạng
   if (!window.claude && location.protocol === 'https:' && 'serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
