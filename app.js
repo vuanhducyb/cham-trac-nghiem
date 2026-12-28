@@ -12,6 +12,7 @@
   var link = { peer: null, conn: null, status: 'off', timer: 0 };     // máy này chỉ chụp phiếu, nối tới máy nạp dữ liệu
   // tự nhận tên bằng AI: chỉ ở bản chạy độc lập (trang trong Claude không gọi được máy chủ ngoài)
   var AI_OK = !window.claude && !!window.fetch;
+  var VER = (/[?&]v=([0-9a-f]+)/.exec((document.currentScript && document.currentScript.src) || '') || [])[1] || '', bootAt = Date.now();
   var AI_API = 'https://generativelanguage.googleapis.com/v1beta', AI_MODEL = 'gemini-3.8-flash', aiFails = 0, aiPauseUntil = 0;
   var DL_OK = 'gif png jpg jpeg webp mp4 webm txt json md docx pptx epub csv ttf html svg pdf xlsx zip'.split(' ');
 
@@ -202,7 +203,8 @@
         busy = true; $('busyTxt').textContent = 'Đang đọc tên học sinh…'; $('busy').hidden = false;
         aiReadName(r.crop, conf).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
           res.who = { by: res.stt !== null ? 'sbd' : null, err: (e && e.message) || 'lỗi' };
-          if (++aiFails >= 2) { aiPauseUntil = Date.now() + 60000; aiFails = 0; toast('Đọc tên bằng AI đang lỗi, tạm dùng số báo danh trong 1 phút.', 5000); }
+          aiWarm(true);
+          if (++aiFails >= 3) { aiPauseUntil = Date.now() + 45000; aiFails = 0; toast('Máy chủ AI đang bận, tạm chưa đọc tên trong ít phút. Thầy cô chọn học sinh theo họ tên trên ảnh.', 6000); }
         }).then(function () { busy = false; $('busy').hidden = true; next(); });
       }).catch(function (e) { busy = false; $('busy').hidden = true; $('scanErr').textContent = (e && e.message) || 'Không đọc được ảnh này.'; $('scanErr').hidden = false; pump(); });
     }, 40);
@@ -503,9 +505,9 @@
     var msg = body && body.error && body.error.message ? String(body.error.message) : '', e;
     if (status === 400 && /API key/i.test(msg)) return new Error('khoá API không đúng');
     if (status === 401 || status === 403) return new Error('khoá API bị từ chối');
-    if (status === 429) e = new Error('hết lượt gọi miễn phí lúc này');
-    else if (status === 503 || status === 500) e = new Error('máy chủ Gemini đang quá tải');
-    else if (status === 404) e = new Error('không thấy model');
+    if (status === 429) { e = new Error('hết lượt gọi miễn phí lúc này'); e.cool = 60000; }
+    else if (status === 503 || status === 500) { e = new Error('máy chủ Gemini đang quá tải'); e.cool = 120000; }
+    else if (status === 404) { e = new Error('model không còn dùng được'); e.cool = 6 * 3600000; }
     else return new Error('máy chủ AI báo lỗi ' + status);
     e.busy = true; return e;                 // lỗi tạm thời hoặc riêng của một model: thử model khác
   }
@@ -513,7 +515,7 @@
     var ctl = window.AbortController ? new AbortController() : null, timer = setTimeout(function () { if (ctl) ctl.abort(); }, ms);
     if (ctl) opts.signal = ctl.signal;
     return fetch(url, opts).then(function (rs) { return rs.json().catch(function () { return {}; }).then(function (j) { clearTimeout(timer); if (!rs.ok) throw aiError(rs.status, j); return j; }); },
-      function () { clearTimeout(timer); var e = new Error('máy chủ Gemini không trả lời kịp'); e.busy = true; throw e; });
+      function () { clearTimeout(timer); var e = new Error('máy chủ Gemini không trả lời kịp'); e.busy = true; e.cool = 120000; throw e; });
   }
   function aiPost(conf, model, parts, json, ms) {
     var body = { contents: [{ parts: parts }] };
@@ -533,19 +535,61 @@
       return names.slice(0, 6);
     });
   }
-  var aiCool = {};                           // model đang bận: tạm bỏ qua đến thời điểm này
-  function aiAsk(conf, parts, json) {        // thử lần lượt các model, model nào bận hoặc chậm thì chuyển sang model kế
+  var aiCool = {}, aiWarmAt = 0;             // aiCool: model đang bận, tạm bỏ qua đến thời điểm này
+  function aiOrder(conf) {
     var list = conf.models && conf.models.length ? conf.models.slice() : [AI_MODEL], k = list.indexOf(conf.model);
     if (k > 0) { list.splice(k, 1); list.unshift(conf.model); }
-    var now = Date.now(), order = list.filter(function (m) { return !(aiCool[m] > now); }), t0 = now, i = 0, last = null;
-    if (!order.length) order = [list[0]];
-    var step = function () {
-      if (i >= order.length || Date.now() - t0 > 20000) throw last || new Error('máy chủ Gemini đang quá tải');
-      var m = order[i++];
-      return aiPost(conf, m, parts, json, 8000).then(function (txt) { if (conf.model !== m) { conf.model = m; persist(); } return txt; },
-        function (e) { if (!e.busy) throw e; aiCool[m] = Date.now() + 120000; last = e; return step(); });
-    };
-    return Promise.resolve().then(step);
+    var now = Date.now(), ok = list.filter(function (m) { return !(aiCool[m] > now); });
+    var rest = list.filter(function (m) { return aiCool[m] > now && aiCool[m] - now < 900000; }).sort(function (x, y) { return aiCool[x] - aiCool[y]; });
+    ok = ok.concat(rest);                    // model vừa báo bận xếp cuối, model đã bị gỡ (nghỉ dài) thì bỏ hẳn
+    return ok.length ? ok : list;
+  }
+  // Gọi model ưu tiên trước. Sau 2,5 giây chưa có trả lời, hoặc model báo lỗi, thì gọi thêm model kế tiếp; ai trả lời trước thì dùng.
+  function aiAsk(conf, parts, json) {
+    var order = aiOrder(conf);
+    return new Promise(function (ok, no) {
+      var i = 0, live = 0, done = false, last = null, timer = null;
+      var end = function (fn, v) { if (done) return; done = true; clearTimeout(timer); clearTimeout(dead); fn(v); };
+      var dead = setTimeout(function () { end(no, last || new Error('máy chủ Gemini không trả lời kịp')); }, 15000);
+      var launch = function () {
+        clearTimeout(timer); if (done || i >= order.length) return;
+        var m = order[i++]; live++;
+        aiPost(conf, m, parts, json, 12000).then(function (txt) {
+          live--; if (done) return;
+          if (conf.model !== m) { conf.model = m; persist(); renderAi(); }
+          end(ok, txt);
+        }, function (e) {
+          live--; if (e.cool) aiCool[m] = Date.now() + e.cool;
+          if (done) return; last = e;
+          if (i < order.length) launch(); else if (!live) end(no, last);
+        });
+        if (i < order.length) timer = setTimeout(launch, 2500);
+        else { clearTimeout(dead); dead = setTimeout(function () { end(no, last || new Error('máy chủ Gemini không trả lời kịp')); }, 6000); }   // đã gọi hết các model: chờ thêm 6 giây là cùng
+      };
+      launch();
+    });
+  }
+  // Hỏi thử mọi model một câu ngắn để biết model nào đang trả lời, rồi ưu tiên model đó cho những lần đọc tên sau.
+  function aiWarm(force) {
+    var conf = aiConf(); if (!conf) return Promise.resolve(null);
+    if (!force && Date.now() - aiWarmAt < 600000) return Promise.resolve(null);
+    aiWarmAt = Date.now();
+    var ready = conf.models && conf.models.length ? Promise.resolve() : aiList(conf.key).then(function (ms) { if (ms.length) { conf.models = ms; persist(); } });
+    return ready.then(function () {
+      var t0 = Date.now(), early = false;
+      return Promise.all((conf.models || []).map(function (m) {
+        return aiPost(conf, m, [{ text: 'Trả lời đúng một từ: OK' }], false, 6000).then(function () {
+          delete aiCool[m];
+          if (!early) { early = true; if (conf.model !== m) { conf.model = m; persist(); renderAi(); } }   // model trả lời đầu tiên: dùng tạm ngay
+          return { m: m, ms: Date.now() - t0 };
+        }, function (e) { if (e.cool) aiCool[m] = Date.now() + e.cool; return { m: m, err: e }; });
+      }));
+    }).then(function (rs) {
+      var good = rs.filter(function (r) { return !r.err; }); if (!good.length) return null;
+      var pick = good.filter(function (r) { return r.ms <= 4000; })[0] || good.slice().sort(function (x, y) { return x.ms - y.ms; })[0];   // model mới nhất trong số trả lời nhanh
+      if (conf.model !== pick.m) { conf.model = pick.m; persist(); }
+      renderAi(); return pick.m;
+    }).catch(function () { return null; });
   }
   function aiReadName(cropUrl, conf) {
     var prompt = 'Ảnh là một dòng trên phiếu trả lời trắc nghiệm của học sinh Việt Nam: sau dòng chữ in "4. Họ và tên thí sinh:" là họ tên do học sinh viết tay. Hãy chép lại đúng họ tên viết tay đó, có đủ dấu tiếng Việt, không kèm chữ in. Trả về JSON dạng {"ten": "..."}. Nếu không có chữ viết tay hoặc không đọc được thì "ten" là chuỗi rỗng.';
@@ -589,21 +633,26 @@
     } else if (text && sbd !== null) who.by = 'lech-nhe';
     res.who = who;
   }
-  function aiSave() {                        // kiểm tra khoá bằng cách hỏi danh sách model (nhanh, không phụ thuộc model nào đang bận)
+  function aiSave() {                        // kiểm tra khoá bằng cách hỏi danh sách model, rồi tìm model đang trả lời
     var key = $('aiKey').value.trim();
     if (!key && state.ai && state.ai.key) key = state.ai.key;
     if (key.length < 20) return toast('Hãy dán khoá API Gemini vào ô Khoá API.');
     $('aiState').textContent = 'Đang thử khoá…';
     aiList(key).then(function (models) {
       if (!models.length) throw new Error('khoá này không gọi được model Gemini Flash nào');
-      state.ai = { key: key, models: models, model: models[0] }; $('aiKey').value = ''; persist(); renderAll(); toast('Khoá dùng được. Đã bật tự nhận tên.');
+      state.ai = { key: key, models: models, model: models[0] }; $('aiKey').value = ''; persist(); renderAll();
+      $('aiState').textContent = 'Khoá dùng được. Đang tìm model Gemini đang rảnh…';
+      return aiWarm(true).then(function (m) {
+        renderAi(); pairSync();
+        toast(m ? 'Đã bật tự nhận tên, đang dùng model ' + m + '.' : 'Khoá đã lưu, nhưng lúc này các model Gemini đều đang bận. App sẽ tự thử lại khi chấm.', 6000);
+      });
     }).catch(function (e) { renderAi(); toast('Chưa bật được: ' + e.message + '.', 6000); });
   }
   function renderAi() {
     var card = $('aiCard'); if (!card) return;
     card.hidden = !AI_OK || !!state.remote; if (card.hidden) return;
     var on = !!(state.ai && state.ai.key);
-    $('aiState').textContent = on ? 'Đang bật. Khoá đã lưu trên máy này. Model ưu tiên: ' + (state.ai.model || AI_MODEL) + '.' : 'Chưa bật.';
+    $('aiState').textContent = on ? 'Đang bật. Khoá đã lưu trên máy này. Model đang dùng: ' + (state.ai.model || AI_MODEL) + '.' : 'Chưa bật.';
     $('btnAiOff').disabled = !on; $('btnAiSave').textContent = on ? 'Thử lại khoá' : 'Lưu và thử khoá';
   }
 
@@ -691,7 +740,7 @@
   function pairCast(m) { pair.conns.forEach(function (c) { try { if (c.open) c.send(m); } catch (e) {} }); }
   function pairSync() {                 // báo cho các máy chụp khi thiết lập hoặc danh sách bài đã chấm thay đổi
     if (!state.pair || !state.pair.on || !ready()) return;
-    var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys, sm.ai]), dn = JSON.stringify(sm.done);
+    var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys, sm.ai && [sm.ai.key, sm.ai.models]]), dn = JSON.stringify(sm.done);
     if (sig !== lastSig) { lastSig = sig; lastDone = dn; pairCast(sm); }
     else if (dn !== lastDone) { lastDone = dn; pairCast({ t: 'done', done: sm.done }); }
   }
@@ -744,13 +793,14 @@
   function linkData(m) {
     if (!m || typeof m !== 'object' || !state.remote) return;
     if (m.t === 'setup') {
-      var same = state.remote.sid === m.sid, r = state.remote;
+      var same = state.remote.sid === m.sid, r = state.remote, oldAi = r.ai;
       r.sid = m.sid; r.lop = m.lop; r.col = m.col; r.done = m.done || []; r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || ''), models: Array.isArray(m.ai.models) ? m.ai.models.map(String).slice(0, 8) : [] } : null;
+      if (r.ai && oldAi && oldAi.key === r.ai.key && oldAi.model && r.ai.models.indexOf(oldAi.model) >= 0) r.ai.model = oldAi.model;   // giữ model máy này đã dò thấy đang rảnh
       state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
         students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name }; }) };
       state.col = 0; state.key = m.key; state.pts = m.pts;
       if (!same) { state.results = {}; imgs = {}; lastSaved = []; idbDo('readwrite', function (st) { st.clear(); }); }
-      link.status = 'on'; persist(); renderAll(); linkFlush();
+      link.status = 'on'; persist(); renderAll(); linkFlush(); if (r.ai) aiWarm(!same);
     } else if (m.t === 'ack') {
       var a = state.results[m.stt]; if (a) { a.sent = true; persist(); renderScan(); }
     } else if (m.t === 'done') {
@@ -807,6 +857,7 @@
     state.tab = t;
     ['setup', 'scan', 'table'].forEach(function (n) { $('tab-' + n).hidden = n !== t; $('t-' + n).setAttribute('aria-selected', String(n === t)); });
     $('main').scrollTop = 0; persist();
+    if (t !== 'scan') checkUpdate();
   }
   function renderAll() {
     var col = colOf();
@@ -821,6 +872,10 @@
     if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {};
     renderAll(); setTab(state.tab || 'setup');
     idbOpen();
+    if ($('verNote')) $('verNote').textContent = VER ? 'Phiên bản app: ' + VER : '';
+    if (aiConf()) setTimeout(function () { aiWarm(); }, 800);
+    setTimeout(checkUpdate, 1500);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); if (aiConf()) aiWarm(); } });
     if (CAN_PAIR) {
       var m = /^#ghep=([A-Za-z0-9]{8,16})$/.exec(location.hash || '');
       if (m) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} linkJoin(m[1]); }
@@ -862,6 +917,28 @@
     $('btnPairJoin').addEventListener('click', function () { $('pairJoinBox').hidden = $('btnPairGo').hidden = false; $('pairCodeIn').focus(); });
     $('btnPairGo').addEventListener('click', function () { linkJoin($('pairCodeIn').value); });
     $('btnLinkStop').addEventListener('click', linkStop);
+  }
+
+  // Tự lấy bản mới: hỏi máy chủ bản index.html hiện hành (không dùng bản lưu tạm). Khác bản đang chạy thì tải lại trang,
+  // nhưng chỉ khi vừa mở app hoặc đang không ở thẻ Chấm bài, để không làm mất phiếu đang chụp dở.
+  var updAt = 0, updSeen = '', updTold = false;
+  function checkUpdate() {
+    if (window.claude || !VER || location.protocol !== 'https:') return;
+    if (updSeen) return applyUpdate();
+    if (Date.now() - updAt < 120000) return;
+    updAt = Date.now();
+    fetch(location.pathname, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var m = /app\.js\?v=([0-9a-f]+)/.exec(t || ''), v = m && m[1];
+      if (v && v !== VER) { updSeen = v; applyUpdate(); }
+    }).catch(function () {});
+  }
+  function applyUpdate() {
+    var tried = ''; try { tried = sessionStorage.getItem('ctn.upd') || ''; } catch (e) {}
+    if (tried === updSeen) return;                   // đã tải lại một lần cho bản này, không lặp
+    var justOpened = Date.now() - bootAt < 6000;
+    if (busy || cur || queue.length || (state.tab === 'scan' && !justOpened)) { if (!updTold) { updTold = true; toast('App có bản mới. Tải lại trang để dùng bản mới.', 5000); } return; }
+    try { sessionStorage.setItem('ctn.upd', updSeen); } catch (e) {}
+    location.reload();
   }
 
   // chạy độc lập qua https: đăng ký bộ nhớ đệm để mở được app khi mất mạng
