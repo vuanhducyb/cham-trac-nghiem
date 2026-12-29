@@ -200,7 +200,7 @@
     lb.hidden = $('lopsH').hidden = $('btnBooksClear').hidden = !books.length || rm; if (rm || !books.length) { lb.textContent = ''; lb._sig = ''; }
     if (!rm && books.length) khoiList(lb, books.map(function (bk) {
       return { id: bk.id, title: bookTitle(bk), list: bk.classes.map(function (k) { return { lop: k.lop, sub: k.parts[0].students.length + ' HS', on: !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop) }; }) };
-    }), uiKhoi, function (id) { uiKhoi = id; renderSetup(); }, function (id, lop) { pickClass(id, lop); });
+    }), uiKhoi, function (id) { uiKhoi = id; renderSetup(); }, function (id, lop) { pickClass(id, lop, true, true); });
     var bf = $('bookFiles');
     if (bf) {
       bf.hidden = !books.length || rm;
@@ -223,7 +223,7 @@
     var cc = colOf(); $('colWarn').hidden = !(cc && cc.filled);
     if (cc && cc.filled) $('colWarn').textContent = 'Cột ' + cc.label + (isBook() && cc.kind === 'tn' ? ' (TN)' : '') + ' đang có ' + cc.filled + ' điểm. Khi lưu, điểm của những em đã chấm sẽ ghi đè lên điểm cũ; các em chưa chấm giữ nguyên.';
     $('st3').classList.toggle('done', !!k); $('st3note').hidden = !!k; $('st3state').hidden = !k;
-    if (k) $('st3state').textContent = k.codes.length + ' mã đề: ' + k.codes.join(', ') + ' · Phần I ' + k.n1 + ' câu · Phần II ' + k.n2 + ' câu · Phần III ' + k.n3 + ' câu';
+    if (k) $('st3state').textContent = (state.keyFor && state.keys && state.keys[state.keyFor] ? 'Đang dùng đáp án của ' + keyTitle(state.keyFor) + (k.fileName ? ' (file ' + k.fileName + ')' : '') + ': ' : '') + k.codes.length + ' mã đề: ' + k.codes.join(', ') + ' · Phần I ' + k.n1 + ' câu · Phần II ' + k.n2 + ' câu · Phần III ' + k.n3 + ' câu';
     $('btnKey').textContent = k ? 'Đổi file đáp án' : 'Chọn file đáp án'; renderKeys();
     $('pt1').value = fmt(state.pts.p1); $('pt2').value = fmt(state.pts.p2); $('pt3').value = fmt(state.pts.p3); $('pt2mode').value = state.pts.p2mode;
     $('pt2').disabled = state.pts.p2mode === 'ladder'; $('st4').classList.toggle('done', !!k);
@@ -369,7 +369,8 @@
   }
   // keepLabel: tên môn đang chấm, để lớp mới chọn sẵn đúng môn đó; sameBook: cùng một file (cùng khối) thì đáp án đang nạp vẫn dùng được;
   // quiet: máy chụp (điện thoại) yêu cầu đổi lớp, không đổi thẻ hay hiện thông báo trên máy này
-  function openClass(bookId, lop, keepLabel, sameBook, quiet) {
+  // stay: đổi lớp ngay ở thẻ Thiết lập (giữ môn đang chọn, đáp án đổi theo khối), không tự nhảy sang thẻ Chấm bài
+  function openClass(bookId, lop, keepLabel, sameBook, quiet, stay) {
     var b = bookOf(bookId); if (!b) return;
     var kc = b.classes.filter(function (k) { return k.lop === lop; })[0];
     var prev = isBook() && state.cls.bookId !== bookId ? bookOf(state.cls.bookId) : null;
@@ -378,27 +379,32 @@
     state.cls = { kind: 'chung', bookId: bookId, fileName: b.fileName, b64: null, lop: lop, isXls: false, columns: [], students: [] };
     wipeWork(kc ? pendFor(kc.parts[0].students) : []); refreshBookClass();
     var col = keepLabel ? state.cls.columns.filter(function (c) { return c.label === keepLabel; })[0] : null;
-    if (col) { state.col = colKey(col); refreshBookClass(); }
+    if (col) { state.col = colKey(col); state.lastLabel = col.label; refreshBookClass(); }
     if (col) { if (!sameBook && !state.keyFor && state.key) state.keyFor = 'khối trước'; useSavedKey(); }      // khối khác: dùng đáp án đã lưu của khối đó, chưa có thì phải nạp
+    else if (prev && state.keyFor && state.keys && state.keys[state.keyFor]) { state.key = null; state.keyFor = null; }      // sang khối khác mà lớp mới không có môn đang chọn: không để đáp án của khối trước hiện như đang dùng (nó vẫn được lưu theo khối của nó)
     persist(); renderAll(); repend();
     if (!col || quiet) return warnPrev();
+    if (stay) {
+      toastAdd('Lớp ' + lop + ' · ' + col.label + ': ' + (state.key ? (sameBook ? 'đáp án giữ nguyên.' : 'dùng đáp án đã lưu của ' + bookTitle(b) + (state.key.fileName ? ' (file ' + state.key.fileName + ').' : '.')) : bookTitle(b) + ' chưa có đáp án đã lưu cho môn này, thầy cô nạp đáp án ở bước 3.'), 7000);
+      return warnPrev();
+    }
     if (state.key) { setTab('scan'); toast('Đang chấm lớp ' + lop + ' · ' + col.label + (sameBook ? '. Đáp án giữ nguyên.' : '. Dùng lại đáp án đã nạp cho khối này.'), 5000); }
     else { setTab('setup'); toast('Đã chuyển sang lớp ' + lop + ' · ' + col.label + '. Khối này chưa có đáp án đã lưu: thầy cô nạp đáp án ở bước 3 rồi bấm Bắt đầu chấm.', 8000); try { $('st3').scrollIntoView({ block: 'start' }); } catch (e) {} }
     warnPrev();
   }
-  function pickClass(bookId, lop, keep) {
+  function pickClass(bookId, lop, keep, stay) {
     if (isBook() && state.cls.bookId === bookId && state.cls.lop === lop) return;
-    var c0 = colOf(), keepLabel = keep && isBook() && c0 ? c0.label : null, sameBook = isBook() && state.cls.bookId === bookId;
+    var c0 = colOf(), keepLabel = keep ? (isBook() && c0 ? c0.label : (stay && state.lastLabel) || null) : null, sameBook = isBook() && state.cls.bookId === bookId;
     var n = localCount() + (state.pend ? state.pend.length : 0);
     var pc = pendingClears(), pcTxt = pc ? ' Điểm đã ghi trong sổ của ' + pc + ' em không còn bài sẽ được xoá khỏi sổ.' : '';
-    if (!localCount() && !(state.pend || []).length && !pc) return openClass(bookId, lop, keepLabel, sameBook);
+    if (!localCount() && !(state.pend || []).length && !pc) return openClass(bookId, lop, keepLabel, sameBook, false, stay);
     var bk0 = bookOf(bookId), kc0 = bk0 && bk0.classes.filter(function (k) { return k.lop === lop; })[0], kp = kc0 ? pendFor(kc0.parts[0].students).length : 0, drop = state.pend.length - kp;
     var cur0 = state.cls, keepSc = isBook() && colOf() && (localCount() || pc), pd = pcTxt + (kp ? ' ' + kp + ' phiếu chờ mang số báo danh lớp ' + lop + ' sẽ được chấm theo lớp ' + lop + '.' : '') + (drop ? ' ' + drop + ' phiếu chờ xem lại khác sẽ bị bỏ.' : ''), msg = keepSc
       ? 'Đổi sang lớp ' + lop + '? Điểm lớp ' + cur0.lop + ' (' + localCount() + ' bài) sẽ được ghi vào file sổ điểm giữ trong app, ảnh các bài được cất vào mục "Ảnh đã lưu trong app" ở thẻ Bảng điểm.' + pd
       : 'Đổi sang lớp ' + lop + ' sẽ xoá kết quả đang chấm' + (cur0 && cur0.lop ? ' của lớp ' + cur0.lop : '') + ' (ảnh các bài vẫn được cất trong app). Thầy cô đã lưu file điểm chưa?' + pd;
     ask(msg, 'Đổi lớp').then(function (y) {
       if (!y) return;
-      var go = function () { leaveWork(function () { openClass(bookId, lop, keepLabel, sameBook); }); };
+      var go = function () { leaveWork(function () { openClass(bookId, lop, keepLabel, sameBook, false, stay); }); };
       if (keepSc) bookWrite().then(go, function (e) { toast((e && e.message) || 'Chưa ghi được điểm vào file, nên chưa đổi lớp.', 6000); });
       else go();
     });
@@ -459,7 +465,7 @@
   function goHome() { $('clsPanel').hidden = true; setTab('setup'); $('main').scrollTop = 0; }
   function pickCol(col) {
     var go = function () {
-      rememberKey(); state.col = colKey(col); if (isBook()) refreshBookClass();
+      rememberKey(); state.col = colKey(col); if (isBook()) { state.lastLabel = col.label; refreshBookClass(); }
       var r = useSavedKey(), id = keyNow(); rememberKey(); persist(); renderAll(); repend();
       if (r === 'used') toastAdd('Dùng đáp án đã lưu của ' + keyTitle(id) + '.', 6000);
       else if (r === 'none') toastAdd(keyTitle(id) + ' chưa có đáp án đã lưu: thầy cô nạp file đáp án ở bước 3.', 8000);
@@ -1997,6 +2003,7 @@
     else { try { saved = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) {} }
     state = (saved && saved.v === 1) ? saved : fresh();
     if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = []; if (!state.books) state.books = []; if (!state.arch) state.arch = {}; if (!state.keys) state.keys = {};
+    [state.key].concat(Object.keys(state.keys).map(function (k) { return state.keys[k]; })).forEach(function (k) { if (k && !k.at) k.at = Date.now(); });
     renderAll(); setTab(state.tab || 'setup');
     idbOpen().then(function () { renderScan(); });      // ảnh của phiếu chờ xem lại nằm trong IndexedDB: mở xong mới vẽ được dải họ tên
     if ($('verNote')) $('verNote').textContent = VERNAME ? 'Phiên bản app: ' + VERNAME : '';
