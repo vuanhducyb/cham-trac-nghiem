@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_020">
+<meta name="ctn-ver" content="v_022">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -72,6 +72,8 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .lops .chip[disabled]{opacity:.55;cursor:default}
 .lops .khoi{grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:8px;border-bottom:1px solid var(--line)}
 .lops .khoi .chip{min-height:48px}
+#clsMon{margin:0 0 14px}
+#clsMonH{margin-bottom:6px}
 .chip{min-height:44px;min-width:64px;padding:4px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2}
 .chip b{font-weight:700}.chip small{font-size:11px;color:var(--muted)}
 .chip[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
@@ -250,7 +252,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
   <div class="recent pend" id="pend" hidden></div>
   <h2 id="recentH" hidden>Vừa chấm</h2>
   <div class="recent" id="recent" hidden></div>
-  <button class="btn primary" id="btnNextCls2" hidden>Chuyển lớp hoặc khối để chấm tiếp</button>
+  <button class="btn primary" id="btnNextCls2" hidden>Chuyển lớp, khối hoặc môn để chấm tiếp</button>
   <button class="btn danger" type="button" id="btnReset2" hidden>Xoá tất cả bài đã chấm của lớp này</button>
 </section>
 
@@ -296,7 +298,7 @@ td.tot{font-weight:700}
     <p class="note" id="saveNote"></p>
     <p class="alert" id="dirtyNote" hidden></p>
     <div class="two"><button class="btn" id="btnDetail" disabled>Xuất bảng chi tiết</button><button class="btn" id="btnCopy" disabled>Sao chép cột điểm</button></div>
-    <div class="two"><button class="btn primary" id="btnNextCls" hidden>Chuyển lớp để chấm tiếp</button><button class="btn" id="btnHome" hidden>Về đầu: đổi khối, môn, đáp án</button></div>
+    <div class="two"><button class="btn primary" id="btnNextCls" hidden>Chuyển lớp, khối hoặc môn</button><button class="btn" id="btnHome" hidden>Về đầu: đổi khối, môn, đáp án</button></div>
     <button class="btn" id="btnSeq" disabled>Xem lần lượt theo thứ tự chấm để ghi điểm vào phiếu</button>
     <button class="btn" id="btnPics" disabled>Tải ảnh các bài đã chấm (có đánh dấu)</button>
     <button class="btn danger" id="btnReset" disabled>Xoá tất cả bài đã chấm của lớp này</button>
@@ -411,9 +413,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
   </div>
 </div>
 <div class="panel" id="clsPanel" hidden role="dialog" aria-modal="true" aria-labelledby="clsTitle">
-  <div class="head"><h2 id="clsTitle">Chuyển lớp để chấm tiếp</h2><button class="btn" id="clsClose">Đóng</button></div>
+  <div class="head"><h2 id="clsTitle">Chuyển lớp, khối hoặc môn</h2><button class="btn" id="clsClose">Đóng</button></div>
   <div class="body"><div class="wrap">
     <p class="note" id="clsNote"></p>
+    <p class="note" id="clsMonH" hidden><b>Môn:</b></p>
+    <div class="chips mons" id="clsMon" role="radiogroup" aria-label="Chọn môn" hidden></div>
     <div class="lops" id="clsList"></div>
   </div></div>
   <div class="foot"><button class="btn full" id="clsHome">Về đầu: đổi khối, môn hoặc đáp án</button></div>
@@ -435,11 +439,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=a55a6cdb"></script>
-<script src="peerjs.min.js?v=a55a6cdb"></script>
-<script src="qrcode.js?v=a55a6cdb"></script>
-<script src="omr.js?v=a55a6cdb"></script>
-<script src="xls.js?v=a55a6cdb"></script>
-<script src="app.js?v=a55a6cdb"></script>
+<script src="xlsx.full.min.js?v=71885ab8"></script>
+<script src="peerjs.min.js?v=71885ab8"></script>
+<script src="qrcode.js?v=71885ab8"></script>
+<script src="omr.js?v=71885ab8"></script>
+<script src="xls.js?v=71885ab8"></script>
+<script src="app.js?v=71885ab8"></script>
 </body>
 </html>
