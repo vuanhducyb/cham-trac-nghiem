@@ -366,11 +366,14 @@
   function pick(raw, T, Tlow, q) {
     var ds = raw, i0 = -1, m = -1, s = -1, i, r;
     if (q) ds = raw.map(function (v, k) { return q[k] ? v : 0; });
-    for (i = 0; i < ds.length; i++) { if (ds[i] > m) { s = m; m = ds[i]; i0 = i; } else if (ds[i] > s) s = ds[i]; }
+    var i1 = -1;
+    for (i = 0; i < ds.length; i++) { if (ds[i] > m) { s = m; i1 = i0; m = ds[i]; i0 = i; } else if (ds[i] > s) { s = ds[i]; i1 = i; } }
     if (m >= T) {
       var multi = [];
       for (i = 0; i < ds.length; i++) if (ds[i] >= T && ds[i] >= 0.6 * m) multi.push(i);
-      r = multi.length > 1 ? { i: -2, flag: 'multi', which: multi } : { i: i0, flag: s >= Tlow ? 'erased' : null };
+      // ô thứ hai nhạt hơn hẳn: dưới ngưỡng tô thì chỉ là vết tẩy (erased, ghi chú); từ ngưỡng tô trở lên thì có thể là tô hai ô (second, giáo viên phải xem)
+      r = multi.length > 1 ? { i: -2, flag: 'multi', which: multi } : { i: i0, flag: s >= T ? 'second' : (s >= Tlow ? 'erased' : null) };
+      if (r.flag === 'second') r.second = i1;
     } else if (m >= Tlow && m - s >= 0.07) r = { i: i0, flag: 'faint' };
     else r = { i: -1, flag: null };
     if (q && r.i >= 0 && q[r.i] === 1) r.partial = r.i;
@@ -466,7 +469,7 @@
     var hi = darks.length ? darks[Math.floor(darks.length * 0.6)] : 0.6;
     var T = Math.min(0.45, Math.max(0.2, lo + 0.45 * (hi - lo))), Tlow = Math.min(T - 0.04, Math.max(0.12, lo + 0.22 * (hi - lo)));
     // Ô đã tô là ô có nét tô phủ phần lớn lòng ô: đo phần diện tích có nét tô. Vết mực, nét gạch, dấu tích đi ngang qua ô chỉ phủ một dải hẹp nên không được tính.
-    var tp = opt.tp || Math.min(0.2, Math.max(0.1, lo + 0.22 * (hi - lo))), CF = opt.CF || 0.66, CP = opt.CP || 0.45;
+    var tp = opt.tp || Math.min(0.2, Math.max(0.1, lo + 0.22 * (hi - lo))), CF = opt.CF || 0.66, CP = opt.CP || 0.45, CH = opt.CH || 0.28;
     blocks.forEach(function (pts) { pts.forEach(function (p) {
       if (p[2] < Tlow - 0.03) { p[3] = 0; p[4] = 0; p[5] = 0; return; }
       var c2 = sm.center(p[0], p[1]), cv = sm.cover(c2[0], c2[1], tp, p[6]); p[3] = cv[0]; p[4] = cv[1];
@@ -474,12 +477,19 @@
     }); });
 
     var flags = [];
-    // cờ cảnh báo: part = sbd | made | p1 | p2 | p3; q = câu (hoặc cột với sbd, made); sub = ý a-d hoặc cột; kind = multi | faint | erased | partial
+    // cờ cảnh báo: part = sbd | made | p1 | p2 | p3; q = câu (hoặc cột với sbd, made); sub = ý a-d hoặc cột; kind = multi | faint | erased | second | partial | half
     // (partial: ô which chỉ được tô khoảng nửa ô, vẫn tính là đã tô nhưng cần giáo viên xem; erased chỉ là ghi chú có vết tẩy)
     function choose(pts, part, q, sub) {
       var r = pick(pts.map(function (p) { return p[2]; }), T, Tlow, pts.map(function (p) { return p[5]; }));
-      if (r.flag) flags.push({ part: part, q: q, sub: sub === undefined ? null : sub, kind: r.flag });
+      var fl = r.flag ? { part: part, q: q, sub: sub === undefined ? null : sub, kind: r.flag } : null;
+      if (fl) { if (r.second !== undefined) fl.which = r.second; flags.push(fl); }
       if (r.partial !== undefined) flags.push({ part: part, q: q, sub: sub === undefined ? null : sub, kind: 'partial', which: r.partial });
+      // Hàng không có ô nào được tính, nhưng có ô mang nét tô phủ cỡ một phần ba đến gần nửa ô: KHÔNG tính là đã tô, nhưng báo (half) để giáo viên xem ảnh.
+      if (r.i === -1) {
+        var hb = -1, hv = 0;
+        pts.forEach(function (p, k) { if (p[5] === 0 && p[2] >= Tlow && (p[3] || 0) >= CH && p[3] > hv) { hv = p[3]; hb = k; } });
+        if (hb >= 0) flags.push({ part: part, q: q, sub: sub === undefined ? null : sub, kind: 'half', which: hb });
+      }
       return r;
     }
     var out = { ok: true, S: S, rect: rect, marks: res.length, worst: worst, T: T, Tlow: Tlow, lo: lo, hi: hi, flags: flags };

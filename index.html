@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_017">
+<meta name="ctn-ver" content="v_018">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -94,6 +94,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <p class="state" id="st1state" hidden></p>
     <p class="note" id="lopsH" hidden>Chọn khối, rồi chọn lớp cần chấm:</p>
     <div class="lops" id="lops" hidden></div>
+    <div id="bookFiles" hidden></div>
     <label class="btn" for="fCls" id="btnCls">Chọn file sổ điểm</label>
     <input class="vh" type="file" id="fCls" multiple accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
     <button class="btn danger" type="button" id="btnBooksClear" hidden>Xoá các sổ điểm chung khỏi app</button>
@@ -112,6 +113,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <input class="vh" type="file" id="fKey" accept=".xlsx,.xls,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
     <p class="note" id="keyListH" hidden>Đáp án đã lưu theo khối và môn. Đổi sang khối nào, app tự dùng đáp án đã lưu của khối đó:</p>
     <div id="keyList" hidden></div>
+    <div class="alert" id="keyOldS" hidden><p id="keyOldSTxt"></p><button class="btn" type="button" id="btnKeyOkS">Vẫn dùng đáp án này hôm nay</button></div>
   </div>
   <div class="step" id="st4">
     <header><span class="no">4</span><h2>Thang điểm</h2></header>
@@ -228,6 +230,8 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 </style>
 <section id="tab-scan" class="wrap" hidden>
   <div class="alert" id="scanNeed" hidden>Hãy hoàn tất 3 bước đầu ở thẻ Thiết lập trước khi chấm.</div>
+  <div class="alert" id="keyOld" hidden><p id="keyOldTxt"></p><button class="btn" type="button" id="btnKeyOk">Vẫn dùng đáp án này hôm nay</button></div>
+  <p class="note" id="keyInfo" hidden></p>
   <div class="prog"><b class="num" id="progTxt">0/0</b><div class="bar"><i id="progBar"></i></div><span class="muted">đã chấm</span></div>
   <p class="note" id="sendNote" hidden></p>
   <button class="btn primary big" id="btnLive" hidden>Quét liên tục bằng camera</button>
@@ -239,7 +243,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
   <label class="check"><input type="checkbox" id="chkCont" checked><span>Chấm liên tục: phiếu rõ ràng tự lưu, phiếu cần xem lại xếp vào danh sách bên dưới</span></label>
   <div class="busy" id="busy" hidden><span class="spin"></span><span id="busyTxt">Đang đọc phiếu…</span></div>
   <div class="alert bad" id="scanErr" hidden></div>
-  <div class="alert" id="needKey" hidden><p id="needKeyTxt"></p><label class="btn" for="fKey2" style="margin-top:8px">Nạp file đáp án từ máy này</label><input class="vh" type="file" id="fKey2" accept=".xlsx,.xls,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
+  <div class="alert" id="needKey" hidden><p id="needKeyTxt"></p><button class="btn" type="button" id="btnKeyOk2" hidden style="margin-top:8px">Vẫn dùng đáp án này hôm nay</button><label class="btn" for="fKey2" style="margin-top:8px">Nạp file đáp án từ máy này</label><input class="vh" type="file" id="fKey2" accept=".xlsx,.xls,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></div>
   <div class="alert" id="otherCls" hidden><p id="otherClsTxt"></p><button class="btn" type="button" id="btnOtherCls" style="margin-top:8px"></button></div>
   <h2 id="pendH" hidden>Cần xem lại</h2>
   <button class="btn danger" type="button" id="btnPendClear" hidden>Xoá tất cả phiếu chờ xem lại</button>
@@ -290,6 +294,7 @@ td.tot{font-weight:700}
   <div class="acts">
     <button class="btn primary big" id="btnSave" disabled>Lưu điểm vào file sổ điểm</button>
     <p class="note" id="saveNote"></p>
+    <p class="alert" id="dirtyNote" hidden></p>
     <div class="two"><button class="btn" id="btnDetail" disabled>Xuất bảng chi tiết</button><button class="btn" id="btnCopy" disabled>Sao chép cột điểm</button></div>
     <div class="two"><button class="btn primary" id="btnNextCls" hidden>Chuyển lớp để chấm tiếp</button><button class="btn" id="btnHome" hidden>Về đầu: đổi khối, môn, đáp án</button></div>
     <button class="btn" id="btnSeq" disabled>Xem lần lượt theo thứ tự chấm để ghi điểm vào phiếu</button>
@@ -327,7 +332,10 @@ td.tot{font-weight:700}
 .picks{display:flex;flex-direction:column;gap:6px;max-height:46vh;overflow-y:auto}
 .picks button{min-height:44px;text-align:left;padding:8px 12px;border:1px solid var(--bad);border-radius:10px;background:var(--bad-bg);color:var(--bad);font-weight:600;cursor:pointer}
 #rvStu.need{color:var(--bad);font-weight:600;border-color:var(--bad)}
-#needKey .btn,#otherCls .btn{width:100%}
+#needKey .btn,#otherCls .btn,#keyOld .btn,#keyOldS .btn{width:100%}
+#keyOld .btn,#keyOldS .btn{margin-top:8px}
+#bookFiles{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.btn.mini{min-height:40px;padding:0 10px;font-size:13px;display:inline-flex}
 .seqwrap{text-align:center}
 .seqname{font-size:26px;font-weight:700;line-height:1.2;margin:4px 0}
 .seqscore{font-size:88px;font-weight:800;line-height:1;margin:10px 0 6px;color:var(--accent)}
@@ -427,11 +435,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=de1373d1"></script>
-<script src="peerjs.min.js?v=de1373d1"></script>
-<script src="qrcode.js?v=de1373d1"></script>
-<script src="omr.js?v=de1373d1"></script>
-<script src="xls.js?v=de1373d1"></script>
-<script src="app.js?v=de1373d1"></script>
+<script src="xlsx.full.min.js?v=0ad72f20"></script>
+<script src="peerjs.min.js?v=0ad72f20"></script>
+<script src="qrcode.js?v=0ad72f20"></script>
+<script src="omr.js?v=0ad72f20"></script>
+<script src="xls.js?v=0ad72f20"></script>
+<script src="app.js?v=0ad72f20"></script>
 </body>
 </html>

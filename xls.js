@@ -75,15 +75,30 @@
     var codes = [], keys = {};
     for (c = 1; c < rows[0].length; c++) { var code = norm(rows[0][c]); if (code) { codes.push({ c: c, code: code }); keys[code] = { p1: [], p2: [], p3: [] }; } }
     if (!codes.length) throw new Error('Dòng đầu của bảng đáp án không có mã đề nào.');
+    // Mỗi dòng là một câu: mọi mã đề phải có đáp án ở dòng đó và cùng một kiểu (A-D, chuỗi Đ/S, hoặc số). Thiếu hay lệch một ô là từ chối cả file,
+    // vì bỏ qua ô trống sẽ làm đáp án của mã đề đó lệch đi một câu mà không ai biết.
+    var kindName = { p1: 'một chữ A, B, C hoặc D', p2: 'chuỗi Đ/S', p3: 'một số' };
+    var where = function (i, k) { return 'ô ' + XLSX.utils.encode_col(k.c) + (i + 1) + ' (câu ' + norm(rows[i][0]) + ', mã đề ' + k.code + ')'; };
+    var parse = function (v) {
+      var up = v.toUpperCase(), one = up.replace(/[\s.,;:)]+$/, ''), tf = up.replace(/[\s,;\-\/.]+/g, '');
+      if (/^[ABCD]$/.test(one)) return { t: 'p1', v: one };
+      if (/^[ĐDS]{2,6}$/.test(tf) && /[ĐS]/.test(tf)) return { t: 'p2', v: tf.split('').map(function (ch) { return ch === 'S' ? 'S' : 'Đ'; }) };
+      if (/^(ĐÚNG|SAI|T|F)(\s|,|;|$)/.test(up)) return { t: 'p2', v: up.split(/[\s,;]+/).filter(Boolean).map(function (w) { return (w === 'SAI' || w === 'F') ? 'S' : 'Đ'; }) };
+      if (/^[-+]?\d+([.,]\d+)?$/.test(v.replace(/\s+/g, ''))) return { t: 'p3', v: v };
+      return null;
+    };
     for (i = 1; i < rows.length; i++) {
       if (!norm(rows[i][0])) continue;
-      codes.forEach(function (k) {
-        var v = norm(rows[i][k.c]); if (!v) return;
-        var up = v.toUpperCase(), tf = up.replace(/[\s,;\-\/.]+/g, '');
-        if (/^[ABCD]$/.test(up)) keys[k.code].p1.push(up);
-        else if (/^[ĐDS]{2,6}$/.test(tf) && /[ĐS]/.test(tf)) keys[k.code].p2.push(tf.split('').map(function (ch) { return ch === 'S' ? 'S' : 'Đ'; }));
-        else if (/^(ĐÚNG|SAI|T|F)(\s|,|;|$)/.test(up)) keys[k.code].p2.push(up.split(/[\s,;]+/).filter(Boolean).map(function (w) { return (w === 'SAI' || w === 'F') ? 'S' : 'Đ'; }));
-        else keys[k.code].p3.push(v);
+      var cells = codes.map(function (k) { return norm(rows[i][k.c]); });
+      if (!cells.some(Boolean)) continue;                       // dòng tiêu đề của một phần, không có đáp án
+      var got = cells.map(function (v) { return v ? parse(v) : null; }), first = null;
+      codes.forEach(function (k, n) {
+        if (!cells[n]) throw new Error('File đáp án thiếu một ô: ' + where(i, k) + ' đang để trống. Thầy cô điền đủ đáp án cho mọi mã đề rồi nạp lại.');
+        if (!got[n]) throw new Error('File đáp án có ô không đọc được: ' + where(i, k) + ' ghi "' + cells[n].slice(0, 20) + '". Đáp án phải là A-D, chuỗi Đ/S (ví dụ ĐSĐS) hoặc một số.');
+        if (!first) first = got[n];
+        else if (got[n].t !== first.t) throw new Error('File đáp án không khớp giữa các mã đề: ' + where(i, k) + ' ghi "' + cells[n].slice(0, 20) + '", trong khi mã đề ' + codes[0].code + ' ở dòng này là ' + kindName[first.t] + '.');
+        else if (first.t === 'p2' && got[n].v.length !== first.v.length) throw new Error('File đáp án không khớp giữa các mã đề: ' + where(i, k) + ' có ' + got[n].v.length + ' ý Đ/S, mã đề ' + codes[0].code + ' có ' + first.v.length + ' ý.');
+        keys[k.code][got[n].t].push(got[n].v);
       });
     }
     var list = codes.map(function (k) { return k.code; }), f = keys[list[0]];
@@ -409,7 +424,8 @@
     return out;
   }
   // Đọc sổ điểm chung. Trả về null nếu file không phải dạng này (không có sheet nào có đủ cột Stt, SBD, Họ và tên).
-  function readBook(u8) {
+  // withScores: kèm điểm đang có trong file cho từng phần (part.sc[stt] = { cột: giá trị }); nơi gọi tự bỏ đi trước khi lưu trạng thái
+  function readBook(u8, withScores) {
     if (!isZip(u8)) return null;
     var wb = XLSX.read(u8, { type: 'array' }), paths = sheetPaths(XLSX.CFB.read(u8, { type: 'array' })), classes = [], byLop = {};
     wb.SheetNames.forEach(function (name) {
@@ -463,6 +479,7 @@
       if (!lop) lop = norm(name).replace(/^l[ơớo]p\s*/i, '').replace(/\s*\(\d+\)\s*$/, '');
       var part = { sheet: name, path: paths[name], cols: cols.map(function (k) { return { c: k.c, name: k.name, group: k.group, kind: k.kind, tl: k.tl, filled: k.filled }; }),
         students: students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; }) };
+      if (withScores) { part.sc = {}; students.forEach(function (st) { part.sc[st.stt] = st.scores; }); }
       var key = lop.toUpperCase();
       if (!byLop[key]) { byLop[key] = { lop: lop, parts: [] }; classes.push(byLop[key]); }
       byLop[key].parts.push(part);
