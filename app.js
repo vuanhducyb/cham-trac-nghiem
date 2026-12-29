@@ -969,8 +969,10 @@
      - ảnh bài đã đánh dấu (liveStill) che khung camera suốt lúc tờ phiếu còn nằm đó; nhấc phiếu ra thì camera hiện lại;
      - dải tên + điểm (liveCard) thì ở lại cho tới khi bài tiếp theo thật sự được chụp, vì lúc đưa tay vào ghi điểm, bàn tay che phiếu
        và camera không còn thấy phiếu nữa.
-     Bài phải xem lại thì không hiện điểm, kẻo ghi vào phiếu một điểm chưa chắc. */
-  function liveDoubt(res) { return !keyOf(res) || relevantFlags(res).some(needLook); }      // chính các ô đọc được còn chưa chắc (khác với "chưa rõ bài của em nào")
+     Bài phải xem lại vẫn hiện điểm tạm tính, kèm dòng chữ cam nói vì sao cần xem lại. */
+  // Bài có ô tô chưa chắc vẫn hiện điểm tạm tính (thầy cô muốn ghi điểm ngay) và vẫn nằm trong danh sách cần xem lại.
+  // Chỉ khi chưa biết mã đề, tức chưa có đáp án để tính, mới không có điểm để hiện.
+  function liveDoubt(res) { return !keyOf(res); }
   function liveCardSet(job, st, why) {
     if (!live.on || !job || !job.live || !live.card || live.card.n !== job.no) return;
     live.card.st = st; live.card.why = why || ''; liveCardDraw();
@@ -1170,7 +1172,7 @@
   }
   // Vẽ ảnh phiếu đã đánh dấu: vòng xanh = tô đúng, vòng đỏ = tô sai, chấm xanh = đáp án đúng, ô cam = bỏ trống; kèm dòng ghi điểm.
   // width: bề ngang ảnh muốn vẽ (bỏ trống = cỡ gốc); no: số bài trong lượt quét (nếu có).
-  // doubt = lần đọc còn chỗ chưa chắc (dùng ở màn hình quét liên tục): không ghi điểm vào ô ĐIỂM, kẻo thầy cô chép một điểm chưa chắc vào phiếu.
+  // doubt = chưa tính được điểm (chưa rõ mã đề), dùng ở màn hình quét liên tục: ghi "CẦN XEM LẠI" vào ô ĐIỂM thay cho điểm.
   function drawDoubt(cx, k) {
     var cxm = (SCORE_BOX.x0 + SCORE_BOX.x1) / 2 * k;
     cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = '800 ' + Math.round(17 * k) + 'px Arial, Helvetica, sans-serif';
