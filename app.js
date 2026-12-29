@@ -1975,6 +1975,11 @@
     var cl = colOf(), kw = keyWarn(), old = state.key && kw ? { file: String(state.key.fileName || 'không rõ tên').slice(0, 80), day: state.key.at ? dayVN(state.key.at) : '', why: kw.kind, hint: kw.hint || '' } : null;
     return { t: 'needkey', lop: state.cls.lop, col: cl ? cl.label : '', classes: catalog(), subjects: subjCat(), book: state.cls.bookId || '', old: old };
   }
+  /* Bản chạy bằng file exe trên máy tính: app được mở ở địa chỉ nội bộ http://127.0.0.1:…, điện thoại không vào được địa chỉ đó.
+     Mã QR ghép máy vì vậy phải trỏ tới bản trên mạng; điện thoại mở bản trên mạng rồi ghép với máy tính như thường. */
+  var PUBLIC_URL = 'https://vuanhducyb.github.io/cham-trac-nghiem/';
+  function isLocalExe() { return location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost'); }
+  function pairBase() { return isLocalExe() ? PUBLIC_URL : location.origin + location.pathname; }
   function pairCast(m) { pair.conns.forEach(function (c) { try { if (c.open) c.send(m); } catch (e) {} }); }
   function pairSync() {                 // báo cho các máy chụp khi thiết lập hoặc danh sách bài đã chấm thay đổi
     if (state.pair && state.pair.on && state.cls && state.col !== null && (!state.key || keyWarn())) {      // chưa có đáp án, hoặc đáp án không nạp hôm nay và chưa xác nhận: báo máy chụp
@@ -2089,7 +2094,7 @@
     if ($('pairNeed')) { $('pairNeed').hidden = !need.length || host || rm; $('pairNeed').textContent = 'Muốn hiện mã ghép, máy này cần nạp trước: ' + need.join(', ') + ' (các bước ở đầu thẻ Thiết lập).'; }
     if (host && !rm) {
       var code = state.pair.code, img = $('pairQr');
-      if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(location.origin + location.pathname + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
+      if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(pairBase() + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
       $('pairCode').textContent = 'Mã ghép: ' + code.slice(0, 5) + ' ' + code.slice(5);
       var n = pair.conns.length;
       $('pairStatus').textContent = pair.status === 'opening' ? 'Đang mở kết nối…'
@@ -2127,7 +2132,7 @@
     [state.key].concat(Object.keys(state.keys).map(function (k) { return state.keys[k]; })).forEach(function (k) { if (k && !k.at) k.at = Date.now(); });
     renderAll(); setTab(state.tab || 'setup');
     idbOpen().then(function () { renderScan(); });      // ảnh của phiếu chờ xem lại nằm trong IndexedDB: mở xong mới vẽ được dải họ tên
-    if ($('verNote')) $('verNote').textContent = VERNAME ? 'Phiên bản app: ' + VERNAME : '';
+    if ($('verNote')) $('verNote').textContent = (VERNAME ? 'Phiên bản app: ' + VERNAME : '') + (isLocalExe() ? ' · bản chạy trên máy tính (file exe). Điện thoại vẫn mở ' + PUBLIC_URL + ' để chụp và ghép.' : '');
     if (aiConf()) setTimeout(function () { aiWarm(); }, 800);
     setTimeout(checkUpdate, 1500);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); if (aiConf()) aiWarm(); } });
