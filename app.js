@@ -148,18 +148,36 @@
     }
     return '';
   }
-  function ready() { return !!(state.cls && state.col !== null && state.key) && (state.remote ? !state.remote.need : keyFresh()); }
+  function ready() { return !!(state.cls && state.col !== null && state.key) && (state.remote ? !state.remote.need : !keyWarn()); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function dayOf(t) { var d = new Date(t || 0); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   function dayVN(t) { var d = new Date(t); return pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear(); }
   /* Đáp án chỉ được dùng ngay khi nạp trong ngày hôm nay. Đáp án nạp từ hôm trước (kể cả đáp án đã lưu theo khối) phải được thầy cô bấm xác nhận
      một lần trong ngày, để không chấm nhầm kỳ kiểm tra mới bằng đáp án của kỳ trước (mã đề thường trùng nhau). */
   function keyFresh(k) { k = k || state.key; if (!k) return false; var td = dayOf(Date.now()); return (!!k.at && dayOf(k.at) === td) || k.ok === td; }
-  function keyOld() { return !!(state.cls && state.col !== null && state.key && !state.remote && !keyFresh()); }
-  function keyOldText(k) { k = k || state.key; return 'Đáp án đang dùng ' + (k.at ? 'nạp từ ngày ' + dayVN(k.at) : 'đã nạp từ trước') + ' (file ' + (k.fileName || 'không rõ tên') + '), không phải nạp hôm nay. Nếu đây là kỳ kiểm tra khác, hãy nạp đáp án mới ở thẻ Thiết lập, bước 3. Nếu vẫn đúng đề này, bấm nút dưới.'; }
+  /* Đáp án có vẻ của khối khác với lớp đang chấm (ví dụ mã đề 7001…7006 hoặc tên file "… TIN HỌC 7 …" mà lớp là 9G): không cho chấm cho tới khi
+     thầy cô xác nhận hoặc nạp đáp án đúng. Chỉ đoán được khi mọi mã đề có 4 chữ số bắt đầu bằng số khối, hoặc tên file có đúng một số khối 6–9. */
+  function keyGrade(k) {
+    if (!k || (window.CTN_TEST && window.CTN_TEST.noGradeCheck)) return '';
+    var c = (k.codes || []).map(String), d = c.length && c.every(function (x) { return /^[6-9]\d{3}$/.test(x) && x[0] === c[0][0]; }) ? c[0][0] : '';
+    if (d) return d;
+    var set = {}, re = /(^|[^0-9])([6-9])(?![0-9])/g, m, name = String(k.fileName || '').replace(/\.[^.]+$/, '');
+    while ((m = re.exec(name))) set[m[2]] = 1;
+    var ks = Object.keys(set); return ks.length === 1 ? ks[0] : '';
+  }
+  function clsGrade() { var m = /^\s*(\d{1,2})/.exec((state.cls && state.cls.lop) || ''); return m ? m[1] : ''; }
+  // Lý do đáp án đang có chưa được dùng ngay: { kind: 'grade' | 'old', text, btn }; null = dùng được
+  function keyWarn() {
+    var k = state.key; if (!k || !state.cls || state.col === null || state.remote) return null;
+    var g = clsGrade(), h = keyGrade(k);
+    if (g && h && g !== h && k.okFor !== 'g' + g) return { kind: 'grade', hint: h, text: 'Đáp án đang dùng (file ' + (k.fileName || 'không rõ tên') + ', mã đề ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : '') + ') có vẻ là đáp án của KHỐI ' + h + ', nhưng lớp đang chấm là ' + state.cls.lop + '. Hãy nạp đúng đáp án của khối ' + g + '. Chỉ bấm nút dưới nếu chắc chắn đây đúng là đáp án của lớp này.', btn: 'Vẫn dùng đáp án này cho khối ' + g };
+    if (!keyFresh(k)) return { kind: 'old', text: 'Đáp án đang dùng ' + (k.at ? 'nạp từ ngày ' + dayVN(k.at) : 'đã nạp từ trước') + ' (file ' + (k.fileName || 'không rõ tên') + '), không phải nạp hôm nay. Nếu đây là kỳ kiểm tra khác, hãy nạp đáp án mới. Nếu vẫn đúng đề này, bấm nút dưới.', btn: 'Vẫn dùng đáp án này hôm nay' };
+    return null;
+  }
   function keyConfirm() {
-    if (!state.key) return; var td = dayOf(Date.now()); state.key.ok = td;
-    if (state.keyFor && state.keys && state.keys[state.keyFor]) state.keys[state.keyFor].ok = td;
+    var w = keyWarn(); if (!w) return; var saved = state.keyFor && state.keys && state.keys[state.keyFor];
+    if (w.kind === 'grade') { state.key.okFor = 'g' + clsGrade(); if (saved) saved.okFor = state.key.okFor; }
+    else { var td = dayOf(Date.now()); state.key.ok = td; if (saved) saved.ok = td; }
     persist(); renderAll(); repend(); lastSig = ''; lastNeed = ''; pairSync();
   }
   function keyLine() {
@@ -229,7 +247,7 @@
     $('pt2').disabled = state.pts.p2mode === 'ladder'; $('st4').classList.toggle('done', !!k);
     var m = maxTN(); $('ptMax').textContent = 'Điểm trắc nghiệm tối đa: ' + (m === null ? 'chưa có đáp án' : fmt(m));
     $('btnStart').disabled = !ready();
-    if ($('keyOldS')) { var ko = keyOld(); $('keyOldS').hidden = !ko; if (ko) $('keyOldSTxt').textContent = keyOldText(); }
+    if ($('keyOldS')) { var ko = keyWarn(); $('keyOldS').hidden = !ko; if (ko) { $('keyOldSTxt').textContent = ko.text; $('btnKeyOkS').textContent = ko.btn; } }
   }
   /* Sổ điểm chung toàn trường (.xlsx): một file có nhiều lớp, mỗi lớp có cột số báo danh và, với từng môn, cột TN và cột TL.
      File được giữ trong app (IndexedDB của máy này). Điểm từng lớp ghi dồn vào chính file đó, tải về vẫn là file gốc có thêm điểm. */
@@ -354,12 +372,12 @@
     var box = $('keyList'); if (!box) return;
     var ids = Object.keys(state.keys || {}).sort(function (x, y) { return keyTitle(x).localeCompare(keyTitle(y), 'vi', { numeric: true }); });
     box.hidden = $('keyListH').hidden = !ids.length || !!state.remote; if (box.hidden) { box.textContent = ''; box._sig = ''; return; }
-    if (sameSig(box, JSON.stringify(ids.map(function (id) { var k = state.keys[id]; return [id, state.keyFor === id && !!state.key, k.codes.length, k.at || 0, k.fileName || '']; })))) return;
+    if (sameSig(box, JSON.stringify(ids.map(function (id) { var k = state.keys[id]; return [id, state.keyFor === id && !!state.key, k.codes.length, k.codes[0], k.at || 0, k.fileName || '', k.okFor || '']; })))) return;
     box.textContent = '';
     ids.forEach(function (id) {
       var k = state.keys[id], on = state.keyFor === id && !!state.key;
       box.appendChild(el('div', { className: 'archrow' }, [
-        el('div', { className: 'nm' }, [el('b', { text: keyTitle(id) + (on ? ' (đang dùng)' : '') }), el('small', { text: k.codes.length + ' mã đề: ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : '') + (k.at ? ' · nạp ngày ' + dayVN(k.at) : '') + (k.fileName ? ' · ' + k.fileName : '') })]),
+        el('div', { className: 'nm' }, [el('b', { text: keyTitle(id) + (on ? ' (đang dùng)' : '') }), (function () { var g = (/^k:Khối (\d+)\|/.exec(id) || [])[1], h = keyGrade(k); return g && h && g !== h && k.okFor !== 'g' + g ? el('span', { className: 'pill bad', text: 'có vẻ là đáp án khối ' + h + ', nên xoá rồi nạp lại' }) : null; })(), el('small', { text: k.codes.length + ' mã đề: ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : '') + (k.at ? ' · nạp ngày ' + dayVN(k.at) : '') + (k.fileName ? ' · ' + k.fileName : '') })]),
         el('button', { className: 'btn danger', type: 'button', text: 'Xoá', 'aria-label': 'Xoá đáp án ' + keyTitle(id), on: { click: function () {
           ask('Xoá đáp án đã lưu của ' + keyTitle(id) + '?' + (on && localCount() ? ' Đáp án này đang dùng để chấm ' + localCount() + ' bài: hãy lưu điểm trước.' : ''), 'Xoá đáp án').then(function (y) {
             if (!y) return; delete state.keys[id]; if (state.keyFor === id) { state.keyFor = null; state.key = null; } persist(); renderAll();
@@ -777,8 +795,8 @@
   /* ---------- thẻ Chấm bài ---------- */
   function renderScan() {
     var ok = ready(), n = state.cls ? state.cls.students.length : 0, d = doneCount();
-    var kold = keyOld(); $('scanNeed').hidden = ok || kold; $('btnCam').disabled = $('btnPick').disabled = !ok;
-    if ($('keyOld')) { $('keyOld').hidden = !kold; if (kold) $('keyOldTxt').textContent = keyOldText(); }
+    var kold = keyWarn(); $('scanNeed').hidden = ok || !!kold; $('btnCam').disabled = $('btnPick').disabled = !ok;
+    if ($('keyOld')) { $('keyOld').hidden = !kold; if (kold) { $('keyOldTxt').textContent = kold.text; $('btnKeyOk').textContent = kold.btn; } }
     if ($('keyInfo')) { var kl = state.cls && state.col !== null ? keyLine() : ''; $('keyInfo').hidden = !kl; $('keyInfo').textContent = kl; }
     var nq = queue.length + (busy ? 1 : 0);
     $('busy').hidden = !(nq || naming);
@@ -791,8 +809,11 @@
     if ($('needKey')) {
       var nk = state.remote && state.remote.need; $('needKey').hidden = !nk;
       if (nk) $('needKeyTxt').textContent = nk.old
-        ? 'Đáp án của lớp ' + nk.lop + ' · ' + nk.col + ' trên máy tính ' + (nk.old.day ? 'nạp từ ngày ' + nk.old.day : 'đã nạp từ trước') + ' (file ' + nk.old.file + '), không phải nạp hôm nay. Nếu vẫn đúng đề này, bấm "Vẫn dùng đáp án này hôm nay". Nếu là kỳ kiểm tra khác, nạp file đáp án mới ngay tại đây.'
+        ? (nk.old.why === 'grade'
+          ? 'Đáp án trên máy tính (file ' + nk.old.file + ') có vẻ là đáp án của KHỐI ' + nk.old.hint + ', nhưng lớp đang chấm là ' + nk.lop + '. Hãy nạp đúng đáp án của lớp này ngay tại đây. Chỉ bấm "Vẫn dùng đáp án này" nếu chắc chắn đây đúng là đáp án của lớp này.'
+          : 'Đáp án của lớp ' + nk.lop + ' · ' + nk.col + ' trên máy tính ' + (nk.old.day ? 'nạp từ ngày ' + nk.old.day : 'đã nạp từ trước') + ' (file ' + nk.old.file + '), không phải nạp hôm nay. Nếu vẫn đúng đề này, bấm "Vẫn dùng đáp án này hôm nay". Nếu là kỳ kiểm tra khác, nạp file đáp án mới ngay tại đây.')
         : 'Lớp ' + nk.lop + ' · ' + nk.col + ' chưa có đáp án trên máy tính. Thầy cô nạp file đáp án (Excel BTPRO) của khối này ngay tại đây, hoặc nạp trên máy tính.';
+      if ($('btnKeyOk2') && nk && nk.old) $('btnKeyOk2').textContent = nk.old.why === 'grade' ? 'Vẫn dùng đáp án này' : 'Vẫn dùng đáp án này hôm nay';
       if ($('btnKeyOk2')) $('btnKeyOk2').hidden = !(nk && nk.old);
     }
     $('progTxt').textContent = d + '/' + n; $('progBar').style.width = (n ? 100 * d / n : 0) + '%';
@@ -1817,7 +1838,7 @@
       if (m.t === 'hello') {
         var dev = String(m.dev || '').slice(0, 32), admit = function () {
           if (!state.pair) return;
-          var waitKey = !!(state.cls && state.col !== null && (!state.key || !keyFresh()));      // đã chọn lớp, môn nhưng chưa có đáp án dùng được: máy chụp vẫn vào, và được báo để nạp hoặc xác nhận đáp án
+          var waitKey = !!(state.cls && state.col !== null && (!state.key || keyWarn()));      // đã chọn lớp, môn nhưng chưa có đáp án dùng được: máy chụp vẫn vào, và được báo để nạp hoặc xác nhận đáp án
           if (!ready() && !waitKey) return;
           c._ok = true; if (state.pair.allowed.indexOf(dev) < 0) { state.pair.allowed.push(dev); persist(); }
           if (pair.conns.indexOf(c) < 0) pair.conns.push(c);
@@ -1832,7 +1853,7 @@
       if ((m.t === 'result' || m.t === 'img') && m.sid && m.sid !== sidNow()) return;      // bài của lớp trước khi đổi: bỏ, không ghi nhầm sang lớp đang mở
       if (m.t === 'switch') return remoteSwitch(c, m.b, m.lop);
       if (m.t === 'key') { var nk = cleanKey(m.key); if (!nk) { try { c.send({ t: 'note', msg: 'File đáp án gửi sang không đúng dạng.' }); } catch (e) {} return; } state.key = nk; state.keyFor = null; rememberKey(); persist(); renderAll(); repend(); lastSig = ''; lastNeed = ''; pairSync(); return; }
-      if (m.t === 'keyok') { if (state.key && !keyFresh()) keyConfirm(); else { lastSig = ''; lastNeed = ''; pairSync(); } return; }
+      if (m.t === 'keyok') { if (state.key && keyWarn()) keyConfirm(); else { lastSig = ''; lastNeed = ''; pairSync(); } return; }
       if (m.t === 'result') {
         var r = cleanRes(m.res); if (!r) return;
         tlFill(r);
@@ -1851,13 +1872,13 @@
   }
   var lastSig = '', lastDone = '', lastNeed = '';
   function needMsg() {                  // báo máy chụp: lớp và môn đang mở chưa có đáp án, hoặc đáp án không nạp hôm nay (old) và chưa được xác nhận
-    var cl = colOf(), old = state.key ? { file: String(state.key.fileName || 'không rõ tên').slice(0, 80), day: state.key.at ? dayVN(state.key.at) : '' } : null;
+    var cl = colOf(), kw = keyWarn(), old = state.key && kw ? { file: String(state.key.fileName || 'không rõ tên').slice(0, 80), day: state.key.at ? dayVN(state.key.at) : '', why: kw.kind, hint: kw.hint || '' } : null;
     return { t: 'needkey', lop: state.cls.lop, col: cl ? cl.label : '', classes: catalog(), book: state.cls.bookId || '', old: old };
   }
   function pairCast(m) { pair.conns.forEach(function (c) { try { if (c.open) c.send(m); } catch (e) {} }); }
   function pairSync() {                 // báo cho các máy chụp khi thiết lập hoặc danh sách bài đã chấm thay đổi
-    if (state.pair && state.pair.on && state.cls && state.col !== null && (!state.key || !keyFresh())) {      // chưa có đáp án, hoặc đáp án không nạp hôm nay và chưa xác nhận: báo máy chụp
-      var need = sidNow() + (state.key ? '|old' : ''); if (need !== lastNeed) { lastNeed = need; lastSig = ''; pairCast(needMsg()); }
+    if (state.pair && state.pair.on && state.cls && state.col !== null && (!state.key || keyWarn())) {      // chưa có đáp án, hoặc đáp án không nạp hôm nay và chưa xác nhận: báo máy chụp
+      var kw0 = keyWarn(), need = sidNow() + (kw0 ? '|' + kw0.kind : ''); if (need !== lastNeed) { lastNeed = need; lastSig = ''; pairCast(needMsg()); }
       return;
     }
     if (!state.pair || !state.pair.on || !ready()) return;
@@ -1926,8 +1947,8 @@
       link.status = 'on'; persist(); renderAll(); repend(); linkFlush(); if (r.ai) aiWarm(!same);
       if (!same && $('toast').textContent.indexOf('Đang nhờ máy tính') === 0) toast('Đang chấm lớp ' + m.lop + ' · ' + m.col + '.', 4000);
     } else if (m.t === 'needkey') {
-      var rr = state.remote; rr.need = { lop: String(m.lop || '').slice(0, 12), col: String(m.col || '').slice(0, 30), old: m.old && typeof m.old === 'object' ? { file: String(m.old.file || '').slice(0, 80), day: String(m.old.day || '').slice(0, 10) } : null }; rr.classes = cleanCat(m.classes); rr.book = String(m.book || '').slice(0, 24); rr.lop = rr.need.lop; rr.col = rr.need.col;
-      link.status = 'on'; persist(); renderAll(); setTab('scan'); toast(rr.need.old ? 'Đáp án trên máy tính không phải nạp hôm nay: cần thầy cô xác nhận hoặc nạp đáp án mới.' : 'Lớp ' + rr.need.lop + ' chưa có đáp án: cần nạp đáp án của khối này.', 6000);
+      var rr = state.remote; rr.need = { lop: String(m.lop || '').slice(0, 12), col: String(m.col || '').slice(0, 30), old: m.old && typeof m.old === 'object' ? { file: String(m.old.file || '').slice(0, 80), day: String(m.old.day || '').slice(0, 10), why: m.old.why === 'grade' ? 'grade' : 'old', hint: String(m.old.hint || '').slice(0, 2) } : null }; rr.classes = cleanCat(m.classes); rr.book = String(m.book || '').slice(0, 24); rr.lop = rr.need.lop; rr.col = rr.need.col;
+      link.status = 'on'; persist(); renderAll(); setTab('scan'); toast(rr.need.old ? (rr.need.old.why === 'grade' ? 'Đáp án trên máy tính có vẻ của khối khác: cần nạp đúng đáp án của lớp này.' : 'Đáp án trên máy tính không phải nạp hôm nay: cần thầy cô xác nhận hoặc nạp đáp án mới.') : 'Lớp ' + rr.need.lop + ' chưa có đáp án: cần nạp đáp án của khối này.', 6000);
     } else if (m.t === 'note') {
       toast(String(m.msg || '').slice(0, 200), 7000);
     } else if (m.t === 'ack') {
@@ -2054,6 +2075,7 @@
   if ($('btnPendClear')) $('btnPendClear').addEventListener('click', pendClear);
   if ($('btnReset2')) $('btnReset2').addEventListener('click', resetResults);
   ['btnKeyOk', 'btnKeyOkS'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', keyConfirm); });
+  if ($('fKey3')) $('fKey3').addEventListener('change', function (e) { var f = e.target.files[0]; e.target.value = ''; if (f) onKeyFile(f); });
   if ($('btnKeyOk2')) $('btnKeyOk2').addEventListener('click', function () { linkSend({ t: 'keyok' }); toast('Đã báo máy tính dùng tiếp đáp án này.', 4000); });
   if ($('fKey2')) $('fKey2').addEventListener('change', function (e) {
     var f = e.target.files[0]; e.target.value = ''; if (!f) return;
