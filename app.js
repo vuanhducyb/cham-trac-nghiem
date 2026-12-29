@@ -101,7 +101,11 @@
     if (x !== null && y !== null) return Math.abs(x - y) < 1e-9;
     return String(a).trim() !== '' && String(a).trim() === String(b).trim();
   }
-  function keyOf(res) { return state.key && res ? state.key.keys[res.made] || null : null; }
+  /* Đề chỉ có MỘT mã (file đáp án chỉ có một cột mã đề): không cần tô mã đề trên phiếu. App chấm thẳng theo đáp án duy nhất đó,
+     bỏ qua những gì đọc được ở ô mã đề (kể cả tô sai, tô thiếu, không tô). Đề từ hai mã trở lên thì vẫn phải có mã đề đúng. */
+  function oneCode() { var k = state.key; return k && k.codes && k.codes.length === 1 ? String(k.codes[0]) : ''; }
+  function madeOf(res) { return oneCode() || (res ? res.made : '') || ''; }      // mã đề dùng để chấm và để hiển thị
+  function keyOf(res) { return state.key && res ? state.key.keys[madeOf(res)] || null : null; }
   function grade(res) {
     var k = keyOf(res); if (!k) return null;
     var p = state.pts, n1 = 0, n2 = 0, n3 = 0, s2 = 0, i, j;
@@ -182,14 +186,15 @@
   }
   function keyLine() {
     var k = state.key; if (!k) return ''; var m = maxTN();
-    return 'Đáp án: ' + (k.fileName || 'không rõ tên file') + (k.at ? ' · nạp ngày ' + dayVN(k.at) : '') + ' · ' + k.codes.length + ' mã đề ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : '') + ' · trắc nghiệm tối đa ' + (m === null ? '?' : fmt(m)) + ' điểm';
+    return 'Đáp án: ' + (k.fileName || 'không rõ tên file') + (k.at ? ' · nạp ngày ' + dayVN(k.at) : '') + ' · ' + k.codes.length + ' mã đề ' + k.codes[0] + (k.codes.length > 1 ? '…' + k.codes[k.codes.length - 1] : ' (đề một mã: không cần tô mã đề trên phiếu)') + ' · trắc nghiệm tối đa ' + (m === null ? '?' : fmt(m)) + ' điểm';
   }
   function elsewhere(stt) { return !!(state.remote && state.remote.done && state.remote.done.indexOf(stt) >= 0 && !state.results[stt]); }   // máy khác đã chấm em này
   function doneCount() { return state.cls ? state.cls.students.filter(function (s) { return state.results[s.stt] || elsewhere(s.stt); }).length : 0; }
   function localCount() { return Object.keys(state.results).length; }
   function relevantFlags(res) {
     var k = state.key; if (!k) return res.flags || [];
-    return (res.flags || []).filter(function (f) { return f.part === 'sbd' || f.part === 'made' || (f.part === 'p1' && f.q < k.n1) || (f.part === 'p2' && f.q < k.n2) || (f.part === 'p3' && f.q < k.n3); });
+    var one = !!oneCode();      // đề một mã: các cảnh báo ở ô mã đề không còn ý nghĩa
+    return (res.flags || []).filter(function (f) { return f.part === 'sbd' || (f.part === 'made' && !one) || (f.part === 'p1' && f.q < k.n1) || (f.part === 'p2' && f.q < k.n2) || (f.part === 'p3' && f.q < k.n3); });
   }
   function needLook(f) { return f.kind !== 'erased'; }      // vết tẩy chỉ là ghi chú, không bắt giáo viên xem lại
   function flagText(f) {
@@ -246,7 +251,7 @@
     var cc = colOf(); $('colWarn').hidden = !(cc && cc.filled);
     if (cc && cc.filled) $('colWarn').textContent = 'Cột ' + cc.label + (isBook() && cc.kind === 'tn' ? ' (TN)' : '') + ' đang có ' + cc.filled + ' điểm. Khi lưu, điểm của những em đã chấm sẽ ghi đè lên điểm cũ; các em chưa chấm giữ nguyên.';
     $('st3').classList.toggle('done', !!k); $('st3note').hidden = !!k; $('st3state').hidden = !k;
-    if (k) $('st3state').textContent = (state.keyFor && state.keys && state.keys[state.keyFor] ? 'Đang dùng đáp án của ' + keyTitle(state.keyFor) + (k.fileName ? ' (file ' + k.fileName + ')' : '') + ': ' : '') + k.codes.length + ' mã đề: ' + k.codes.join(', ') + ' · Phần I ' + k.n1 + ' câu · Phần II ' + k.n2 + ' câu · Phần III ' + k.n3 + ' câu';
+    if (k) $('st3state').textContent = (state.keyFor && state.keys && state.keys[state.keyFor] ? 'Đang dùng đáp án của ' + keyTitle(state.keyFor) + (k.fileName ? ' (file ' + k.fileName + ')' : '') + ': ' : '') + k.codes.length + ' mã đề: ' + k.codes.join(', ') + ' · Phần I ' + k.n1 + ' câu · Phần II ' + k.n2 + ' câu · Phần III ' + k.n3 + ' câu' + (k.codes.length === 1 ? ' · Đề một mã: học sinh không cần tô mã đề, app chấm thẳng theo đáp án này' : '');
     $('btnKey').textContent = k ? 'Đổi file đáp án' : 'Chọn file đáp án'; renderKeys();
     $('pt1').value = fmt(state.pts.p1); $('pt2').value = fmt(state.pts.p2); $('pt3').value = fmt(state.pts.p3); $('pt2mode').value = state.pts.p2mode;
     $('pt2').disabled = state.pts.p2mode === 'ladder'; $('st4').classList.toggle('done', !!k);
@@ -748,7 +753,7 @@
     return n;
   }
   function sameSheet(a, b) {
-    if (!a || !b || a.made !== b.made) return false;
+    if (!a || !b || madeOf(a) !== madeOf(b)) return false;
     var d = answersDiff(a, b), sbdOk = /^\d+$/.test(a.sbd || '') && a.sbd === b.sbd;
     return sbdOk ? d <= 3 : (d === 0 && (a.sbd || '') === (b.sbd || ''));
   }
@@ -1043,7 +1048,7 @@
     var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0; live.doneC = live.prev ? quadC(live.prev) : null;
     live.lastRes = b.res; live.n++; liveShown(live.n, b.r.url, b.res); liveCount();
     liveState('done', '✓ ĐÃ CHỤP bài số ' + live.n + '. Đổi phiếu khác');
-    var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Bài ' + live.n + ': mã đề ' + (b.res.made || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
+    var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Bài ' + live.n + ': mã đề ' + (madeOf(b.res) || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
     afterRead(b.r, { auto: true, live: true, no: live.n }, b.res);
   }
 
@@ -1085,7 +1090,7 @@
   function drawStamp(cx, k, res, no) {
     var g = grade(res), st = student(res.stt), key = state.key, m = maxTN();
     var l1 = (no ? 'Bài số ' + no + ' · ' : '') + (st ? st.stt + '. ' + st.name : 'Chưa rõ học sinh') + (res.sbd ? ' · SBD ' + res.sbd : '');
-    var l2 = 'Mã đề ' + (res.made || '?') + (g ? ' · Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · Phần I: ' + g.n1 + '/' + key.n1 + (key.n2 ? ' · Phần II: ' + g.n2 + ' ý đúng' : '') + (key.n3 ? ' · Phần III: ' + g.n3 + '/' + key.n3 : '') : ' · chưa có đáp án của mã đề này');
+    var l2 = 'Mã đề ' + (madeOf(res) || '?') + (g ? ' · Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · Phần I: ' + g.n1 + '/' + key.n1 + (key.n2 ? ' · Phần II: ' + g.n2 + ' ý đúng' : '') + (key.n3 ? ' · Phần III: ' + g.n3 + '/' + key.n3 : '') : ' · chưa có đáp án của mã đề này');
     var x = 12 * k, y = 2 * k, w = (T.W - 24) * k, h = 36 * k;       // nằm gọn ở lề trên, không đè lên tên phiếu
     cx.fillStyle = '#ffffff'; cx.fillRect(x, y, w, h); cx.lineWidth = Math.max(2, 1.2 * k); cx.strokeStyle = '#c1121f'; cx.strokeRect(x, y, w, h);
     cx.textBaseline = 'middle'; cx.textAlign = 'left';
@@ -1142,7 +1147,7 @@
     var g = grade(r), n = seq2.list.length, tl = r.tl !== null && r.tl !== undefined;
     $('seqPos').textContent = 'Tờ ' + (seq2.i + 1) + '/' + n + ' · bài chấm thứ ' + it.no;
     $('seqName').textContent = it.name;
-    $('seqInfo').textContent = 'STT ' + it.stt + (it.sbd ? ' · SBD ' + it.sbd : (r.sbd ? ' · SBD tô trên phiếu ' + r.sbd : '')) + ' · mã đề ' + (r.made || '?');
+    $('seqInfo').textContent = 'STT ' + it.stt + (it.sbd ? ' · SBD ' + it.sbd : (r.sbd ? ' · SBD tô trên phiếu ' + r.sbd : '')) + ' · mã đề ' + (madeOf(r) || '?');
     $('seqScore').textContent = fmt(total(r));
     $('seqParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + (tl ? ' + tự luận ' + fmt(r.tl) : '') : 'Chưa tính được điểm (mã đề không có trong đáp án)';
     $('seqPrev').disabled = seq2.i === 0; $('seqNext').disabled = seq2.i === n - 1;
@@ -1282,8 +1287,8 @@
     var cs = $('rvCode'); cs.textContent = '';
     if (!keyOf(cur.res)) cs.appendChild(el('option', { value: '', text: 'Chọn mã đề' }));
     state.key.codes.forEach(function (c) { cs.appendChild(el('option', { value: c, text: c })); });
-    cs.value = keyOf(cur.res) ? cur.res.made : '';
-    $('rvRead').textContent = 'Đọc trên phiếu: số báo danh ' + (res.sbd || 'không tô') + ', mã đề ' + (res.made || 'không tô') + '.';
+    cs.value = keyOf(cur.res) ? madeOf(cur.res) : '';
+    $('rvRead').textContent = 'Đọc trên phiếu: số báo danh ' + (res.sbd || 'không tô') + ', mã đề ' + (res.made || 'không tô') + '.' + (oneCode() ? ' Đề chỉ có một mã (' + oneCode() + ') nên app chấm theo mã đó, không cần mã đề trên phiếu.' : '');
     $('rvSave').textContent = 'Lưu';
     var wh = res.who; $('rvWho').hidden = !(wh && (wh.text || wh.err));
     if (wh && wh.text) $('rvWho').textContent = 'Tên AI đọc được: ' + wh.text + '.';
@@ -1408,7 +1413,7 @@
         on: { change: function (e) { var v = num(e.target.value); r.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? r.tl : v); persist(); renderAll(); } } }) : null;
       var cells = [el('td', { className: 'num', text: String(s.stt) }),
         el('td', { className: 'l nm' }, [name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
-      if (r) cells.push(el('td', { className: 'num', text: r.made }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
+      if (r) cells.push(el('td', { className: 'num', text: madeOf(r) }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
       else {
         var ti = state.tlImp && state.tlImp.map[s.stt], gone = book && state.wrote && state.wrote[s.stt], have = book && inBook.id === inBookId() && inBook.sc ? (inBook.sc[s.stt] || {})[col.c] : undefined, kids;
         if (have === null || have === '') have = undefined;
@@ -1493,7 +1498,7 @@
     state.cls.students.forEach(function (s) {
       var r = state.results[s.stt], g = r ? grade(r) : null, row = [s.stt, s.name];
       if (r && g) {
-        row.push(r.sbd, r.made, g.n1, g.n2, g.n3, g.tn, r.tl === null || r.tl === undefined ? '' : r.tl, total(r));
+        row.push(r.sbd, madeOf(r), g.n1, g.n2, g.n3, g.tn, r.tl === null || r.tl === undefined ? '' : r.tl, total(r));
         for (i = 0; i < k.n1; i++) row.push(r.p1[i] === '*' ? 'nhiều ô' : r.p1[i]);
         for (i = 0; i < k.n2; i++) for (j = 0; j < f.p2[i].length; j++) row.push(r.p2[i][j] === '*' ? 'nhiều ô' : r.p2[i][j]);
         for (i = 0; i < k.n3; i++) row.push(r.p3[i]);
