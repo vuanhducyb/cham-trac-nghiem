@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_027">
+<meta name="ctn-ver" content="v_028">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -221,6 +221,14 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 #liveMsg{font-size:18px;font-weight:700;text-align:center;border-radius:12px;padding:10px 12px;background:#374151}
 #live.seen #liveMsg{background:#b45309}
 #live.done #liveMsg{background:#15803d;font-size:20px}
+.livecard{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:#fff;color:#0f172a;border:0;border-radius:14px;padding:8px 14px;min-height:76px;font:inherit;cursor:pointer}
+.lcscore{flex:none;min-width:104px;text-align:center;font-size:50px;font-weight:800;line-height:1;color:#d90429}
+.livecard.wait .lcscore{opacity:.55}
+.livecard.look .lcscore{font-size:21px;line-height:1.15;color:#b45309;max-width:104px}
+.lcinfo{display:flex;flex-direction:column;gap:3px;min-width:0}
+#lcName{font-size:19px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+#lcSub{font-size:14px;line-height:1.3;color:#475569}
+.livecard.look #lcSub,.livecard.warn #lcSub{color:#b45309;font-weight:600}
 .livelast{font-size:14px;min-height:20px;color:#fcd34d;text-align:center}
 .livelast.ok{color:#86efac}
 .liverow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:60px}
@@ -388,6 +396,7 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
   <div class="livestage"><video id="liveVideo" playsinline muted autoplay></video><canvas id="liveOv"></canvas><canvas id="liveStill" hidden aria-label="Ảnh phiếu vừa chụp, đã đánh dấu"></canvas><div id="liveFlash"></div><div id="liveBig" hidden></div></div>
   <div class="livebot">
     <div id="liveMsg" role="status"></div>
+    <button type="button" class="livecard" id="liveCard" hidden><span class="lcscore num" id="lcScore"></span><span class="lcinfo"><b id="lcName"></b><span id="lcSub"></span></span></button>
     <div class="livelast" id="liveLast"></div>
     <div class="liverow"><div id="liveThumbs" aria-label="Các phiếu vừa chụp"></div><button class="btn" id="liveShot">Chụp ngay</button></div>
   </div>
@@ -442,11 +451,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=67ab5bfa"></script>
-<script src="peerjs.min.js?v=67ab5bfa"></script>
-<script src="qrcode.js?v=67ab5bfa"></script>
-<script src="omr.js?v=67ab5bfa"></script>
-<script src="xls.js?v=67ab5bfa"></script>
-<script src="app.js?v=67ab5bfa"></script>
+<script src="xlsx.full.min.js?v=82a9f642"></script>
+<script src="peerjs.min.js?v=82a9f642"></script>
+<script src="qrcode.js?v=82a9f642"></script>
+<script src="omr.js?v=82a9f642"></script>
+<script src="xls.js?v=82a9f642"></script>
+<script src="app.js?v=82a9f642"></script>
 </body>
 </html>

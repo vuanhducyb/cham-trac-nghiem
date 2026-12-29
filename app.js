@@ -811,12 +811,12 @@
   // Phiếu đã đọc xong: rõ ràng thì lưu luôn, còn lại đưa vào danh sách chờ xem lại.
   function settle(res, url, job) {
     var auto = contOn() || job.auto, old = res.stt !== null ? state.results[res.stt] : null, s = student(res.stt);
-    if (auto && old && sameSheet(old, res)) { note('Phiếu của em ' + (s ? s.name : '') + ' đã chấm rồi, bỏ qua ảnh trùng.', false, job); return renderScan(); }
-    if (auto && (state.pend || []).some(function (p) { return sameSheet(p.res, res) && /^\d+$/.test(res.sbd || ''); })) { note('Phiếu này đã có trong danh sách chờ xem lại.', false, job); return renderScan(); }
+    if (auto && old && sameSheet(old, res)) { liveCardSet(job, 'dup'); note('Phiếu của em ' + (s ? s.name : '') + ' đã chấm rồi, bỏ qua ảnh trùng.', false, job); return renderScan(); }
+    if (auto && (state.pend || []).some(function (p) { return sameSheet(p.res, res) && /^\d+$/.test(res.sbd || ''); })) { liveCardSet(job, 'look', 'đã có trong danh sách chờ xem lại'); note('Phiếu này đã có trong danh sách chờ xem lại.', false, job); return renderScan(); }
     if (!orderOk(res)) { res.who = res.who || { by: 'sbd' }; res.who.order = true; }
-    if (auto && isClean(res)) { commit(res, url); note('Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
+    if (auto && isClean(res)) { commit(res, url); liveCardSet(job, 'ok'); note('Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
     else {
-      var p = addPend(res, url);
+      var p = addPend(res, url); liveCardSet(job, 'look', pendWhy(res));
       if (!contOn() && !cur && !live.on) openPend(p.id, false);                        // kiểu chấm từng phiếu: mở ngay để thầy cô xem
       else note('Thêm 1 phiếu cần xem lại: ' + pendWhy(res), false, job);
     }
@@ -956,7 +956,8 @@
     var big = $('liveBig'); big.textContent = '✓ Đã chụp bài số ' + n; big.hidden = false; clearTimeout(live.bigT); live.bigT = setTimeout(function () { big.hidden = true; }, 1300);
     beep(true);
     var still = $('liveStill');
-    drawShot(still, url, res, 0, n).then(function () { if (!live.on) return; still.hidden = false; clearTimeout(live.stillT); live.stillT = setTimeout(function () { still.hidden = true; }, 2200); }).catch(function () {});
+    live.stillOff = 0;
+    drawShot(still, url, res, 0, n, liveDoubt(res)).then(function () { if (live.on && live.card && live.card.n === n && live.stillOff !== n) still.hidden = false; }).catch(function () {});
     live.thumbs.push({ n: n, url: url, res: res }); live.thumbs = live.thumbs.slice(-4);
     var box = $('liveThumbs'); box.textContent = '';
     live.thumbs.forEach(function (t) {
@@ -964,15 +965,64 @@
       box.appendChild(el('button', { type: 'button', 'aria-label': 'Xem ảnh đã đánh dấu của bài số ' + t.n, on: { click: function () { liveZoom(t); } } }, [cv, el('i', { text: String(t.n) })]));
     });
   }
-  function liveZoom(t) { drawShot($('zoomCv'), t.url, t.res, 0, t.n).then(function () { $('zoom').hidden = false; $('zoom').scrollTop = 0; $('zoom').scrollLeft = 0; }); }
+  /* Bài vừa chụp ở lại trên màn hình để thầy cô đọc điểm rồi ghi vào phiếu:
+     - ảnh bài đã đánh dấu (liveStill) che khung camera suốt lúc tờ phiếu còn nằm đó; nhấc phiếu ra thì camera hiện lại;
+     - dải tên + điểm (liveCard) thì ở lại cho tới khi bài tiếp theo thật sự được chụp, vì lúc đưa tay vào ghi điểm, bàn tay che phiếu
+       và camera không còn thấy phiếu nữa.
+     Bài phải xem lại thì không hiện điểm, kẻo ghi vào phiếu một điểm chưa chắc. */
+  function liveDoubt(res) { return !keyOf(res) || relevantFlags(res).some(needLook); }      // chính các ô đọc được còn chưa chắc (khác với "chưa rõ bài của em nào")
+  function liveCardSet(job, st, why) {
+    if (!live.on || !job || !job.live || !live.card || live.card.n !== job.no) return;
+    live.card.st = st; live.card.why = why || ''; liveCardDraw();
+  }
+  function liveCardDraw() {
+    var c = live.card, box = $('liveCard'); if (!box) return;
+    box.hidden = !c; if (!c) return;
+    var res = c.res, s = student(res.stt), g = grade(res), m = maxTN(), look = c.st === 'look', old = c.st === 'dup' && res.stt !== null ? state.results[res.stt] : null;
+    var doubt = liveDoubt(res), noScore = look && doubt;
+    var score = noScore ? 'Cần xem lại' : c.st === 'dup' ? (old ? fmt(total(old)) : '–') : c.st === 'ok' ? fmt(total(res)) : look ? (g ? fmt(g.tn) : '–') : (g && !doubt && res.stt !== null ? fmt(g.tn) : '…');
+    box.className = 'livecard' + (noScore ? ' look' : '') + (look && !noScore ? ' warn' : '') + (c.st === 'wait' ? ' wait' : '');
+    $('lcScore').textContent = score;
+    $('lcName').textContent = s ? s.stt + '. ' + s.name : (c.st === 'wait' ? 'Đang tìm tên học sinh…' : 'Chưa rõ học sinh');
+    var sub = 'Bài ' + c.n + (madeOf(res) ? ' · mã đề ' + madeOf(res) : '');
+    if (look) sub += ' · cần xem lại: ' + (c.why || 'thầy cô kiểm tra');
+    else if (c.st === 'dup') sub += ' · em này đã chấm trước đó, giữ điểm cũ';
+    else if (c.st === 'ok') sub += ' · điểm trắc nghiệm' + (m !== null ? ', tối đa ' + fmt(m) : '');
+    else sub += ' · đang kiểm tra…';
+    $('lcSub').textContent = sub;
+    box.setAttribute('aria-label', 'Bài vừa chấm: ' + $('lcName').textContent + ', ' + score + '. Bấm để xem ảnh bài');
+  }
+  function liveStillHide() { var st = $('liveStill'); if (!st.hidden) st.hidden = true; }
+  function liveStillBack() { if (live.card && live.stillOff !== live.card.n && $('liveStill').width > 300) $('liveStill').hidden = false; }
+  // Lần đọc mới (b) có còn là tờ vừa chụp (a) không. Dùng trong lúc quét liên tục: thầy cô đưa tay vào ghi điểm, bàn tay che mất một phần phiếu,
+  // nên lần đọc lại thiếu câu so với lần chụp. Câu bị che (đọc ra trống) không tính là khác; chỉ tính câu mà cả hai lần đều đọc được.
+  // - Cùng số báo danh đọc rõ: là tờ đó nếu không quá 3 câu trả lời khác đi (em khác tô nhầm số báo danh của bạn thì bài làm sẽ khác nhiều).
+  // - Số báo danh bị che: chỉ nhận là tờ đó khi không câu nào khác đi.
+  // Cả hai trường hợp, phần còn đọc được phải khớp ít nhất một nửa bài.
+  function stillLast(a, b) {
+    if (sameSheet(a, b)) return true;
+    var da = a.sbd || '', db = b.sbd || '';
+    if (!/^\d+$/.test(da)) return false;
+    var ma = madeOf(a), mb = madeOf(b); if (/^\d+$/.test(mb) && mb.length === ma.length && ma !== mb) return false;
+    if (db !== da && /^\d+$/.test(db) && db.length >= da.length) return false;            // số báo danh khác, đọc rõ: phiếu của em khác
+    var conflict = 0, agree = 0, na = 0, nb = 0, i, j;
+    function known(x) { return !!x && x.indexOf('*') < 0 && x.indexOf('?') < 0; }
+    function cmp(x, y) { x = x || ''; y = y || ''; var ux = known(x), uy = known(y); if (ux) na++; if (uy) nb++; if (ux && uy) { if (x === y) agree++; else conflict++; } }
+    for (i = 0; i < 40; i++) cmp(a.p1[i], b.p1[i]);
+    for (i = 0; i < 8; i++) for (j = 0; j < 4; j++) cmp((a.p2[i] || [])[j], (b.p2[i] || [])[j]);
+    for (i = 0; i < 6; i++) cmp(a.p3[i], b.p3[i]);
+    if (agree < Math.max(4, na / 2)) return false;
+    return db === da ? conflict <= 3 : (conflict === 0 && nb <= na);
+  }
+  function liveZoom(t) { drawShot($('zoomCv'), t.url, t.res, 0, t.n, liveDoubt(t.res) && !(t.res.stt !== null && state.results[t.res.stt] === t.res)).then(function () { $('zoom').hidden = false; $('zoom').scrollTop = 0; $('zoom').scrollLeft = 0; }); }
   function liveStart() {
     if (!ready()) return;
     if (!LIVE_OK) return toast('Trình duyệt này không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 5000);
     sndInit();
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).then(function (st) {
-      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = []; live.noneAt = Date.now(); live.keep = 0;
+      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = []; live.noneAt = Date.now(); live.keep = 0; live.card = null; live.stillOff = 0;
       var v = $('liveVideo'); v.srcObject = st; var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
-      $('live').hidden = false; $('liveBig').hidden = true; $('liveStill').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
+      $('live').hidden = false; $('liveBig').hidden = true; $('liveStill').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveCardDraw(); liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { live.wake = w; }, function () {}); } catch (e) {}
       live.timer = setTimeout(liveTick, 400);
     }, function (e) {
@@ -1011,6 +1061,7 @@
       if (!live.noneAt) live.noneAt = now;
       live.stable = 0; live.prev = null; live.seenAt = 0;
       if (++live.lost >= 2 && live.hold) { live.hold = false; live.best = null; live.tries = 0; live.noneAt = now; liveIdle('Đưa phiếu tiếp theo vào khung hình'); }
+      if (live.lost >= 3) liveStillHide();            // phiếu đã được nhấc ra (hoặc bị tay che): cho thấy lại camera
       else if (!live.hold && now - live.noneAt > 4000) liveIdle('Chưa nhận ra phiếu. Đưa máy lại gần cho rõ các ô vuông đen, hoặc bấm Chụp ngay');
       else if (!live.hold && live.lost === 2) liveIdle('Đưa trọn tờ phiếu vào khung hình');
     } else {
@@ -1018,6 +1069,7 @@
       live.lost = 0; live.noneAt = 0;
       var move = live.prev ? Math.max.apply(null, q.map(function (p, i) { return Math.max(Math.abs(p[0] - live.prev[i][0]), Math.abs(p[1] - live.prev[i][1])); })) : 1;
       live.stable = move < 0.02 ? live.stable + 1 : 0; live.prev = q;
+      if (!live.hold) liveStillHide();              // có phiếu mới đang đưa vào: phải thấy camera để đặt phiếu
       if (live.hold) {
         // Vẫn giữ trạng thái "đã chụp" cho tới khi phiếu rời khung hình. Phiếu nằm lâu hoặc lệch hẳn chỗ cũ thì đọc lại: là phiếu khác mới chụp tiếp.
         var qc = quadC(q), far = live.doneC && (Math.abs(qc[0] - live.doneC[0]) > 0.18 || Math.abs(qc[1] - live.doneC[1]) > 0.18);
@@ -1038,16 +1090,17 @@
       return;
     }
     var res = buildResult(r.read), bad = relevantFlags(res).filter(needLook).length + (keyOf(res) ? 0 : 3);
-    if (live.lastRes && sameSheet(live.lastRes, res)) {       // vẫn là tờ vừa chụp
+    if (live.lastRes && (force ? sameSheet(live.lastRes, res) : stillLast(live.lastRes, res))) {       // vẫn là tờ vừa chụp
       live.hold = true; live.holdAt = Date.now(); live.doneC = live.prev ? quadC(live.prev) : null; live.best = null; live.tries = 0;
-      liveState('done', '✓ Phiếu này đã chụp rồi (bài số ' + live.n + '). Đổi phiếu khác'); return;
+      liveStillBack();
+      liveState('done', '✓ Phiếu này đã chụp rồi (bài số ' + live.n + '). Nhấc phiếu ra để chụp bài tiếp'); return;
     }
     live.hold = false;
     if (!live.best || bad < live.best.bad) live.best = { r: r, res: res, bad: bad };
     if (live.best.bad > 0 && ++live.tries < 2 && !force) { liveState('seen', 'Đang đọc lại cho rõ. Giữ yên máy…'); return; }
     var b = live.best; live.best = null; live.tries = 0; live.hold = true; live.holdAt = Date.now(); live.lost = 0; live.doneC = live.prev ? quadC(live.prev) : null;
-    live.lastRes = b.res; live.n++; liveShown(live.n, b.r.url, b.res); liveCount();
-    liveState('done', '✓ ĐÃ CHỤP bài số ' + live.n + '. Đổi phiếu khác');
+    live.lastRes = b.res; live.n++; live.card = { n: live.n, url: b.r.url, res: b.res, st: 'wait', why: '' }; liveShown(live.n, b.r.url, b.res); liveCount(); liveCardDraw();
+    liveState('done', '✓ ĐÃ CHỤP bài số ' + live.n + '. Nhấc phiếu ra để chụp bài tiếp');
     var g = grade(b.res); $('liveLast').className = 'livelast'; $('liveLast').textContent = 'Bài ' + live.n + ': mã đề ' + (madeOf(b.res) || '?') + ' · trắc nghiệm ' + (g ? fmt(g.tn) : '–') + (aiConf() ? ' · đang tìm tên…' : '');
     afterRead(b.r, { auto: true, live: true, no: live.n }, b.res);
   }
@@ -1117,11 +1170,19 @@
   }
   // Vẽ ảnh phiếu đã đánh dấu: vòng xanh = tô đúng, vòng đỏ = tô sai, chấm xanh = đáp án đúng, ô cam = bỏ trống; kèm dòng ghi điểm.
   // width: bề ngang ảnh muốn vẽ (bỏ trống = cỡ gốc); no: số bài trong lượt quét (nếu có).
-  function drawShot(cv, url, res, width, no) {
+  // doubt = lần đọc còn chỗ chưa chắc (dùng ở màn hình quét liên tục): không ghi điểm vào ô ĐIỂM, kẻo thầy cô chép một điểm chưa chắc vào phiếu.
+  function drawDoubt(cx, k) {
+    var cxm = (SCORE_BOX.x0 + SCORE_BOX.x1) / 2 * k;
+    cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = '800 ' + Math.round(17 * k) + 'px Arial, Helvetica, sans-serif';
+    cx.lineJoin = 'round'; cx.lineWidth = Math.max(2, 3 * k); cx.strokeStyle = '#ffffff'; cx.fillStyle = '#b45309';
+    ['CẦN', 'XEM LẠI'].forEach(function (t, i) { cx.strokeText(t, cxm, (184 + i * 22) * k); cx.fillText(t, cxm, (184 + i * 22) * k); });
+    cx.restore();
+  }
+  function drawShot(cv, url, res, width, no, doubt) {
     return loadImg(url).then(function (im) {
       var w = width || im.naturalWidth, h = Math.round(w * im.naturalHeight / im.naturalWidth), k = w / T.W;
       cv.width = w; cv.height = h; var cx = cv.getContext('2d');
-      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawScore(cx, k, res);
+      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res);
       if (k >= 0.6) drawStamp(cx, k, res, no);      // ảnh thu nhỏ thì không ghi chữ
     });
   }
@@ -2206,7 +2267,8 @@
   if ($('btnLive')) {
     $('btnLive').addEventListener('click', liveStart);
     $('liveClose').addEventListener('click', liveStop);
-    $('liveStill').addEventListener('click', function () { $('liveStill').hidden = true; });
+    $('liveStill').addEventListener('click', function () { $('liveStill').hidden = true; if (live.card) live.stillOff = live.card.n; });      // thầy cô tự tắt ảnh: không tự hiện lại cho bài này
+    $('liveCard').addEventListener('click', function () { if (live.card) liveZoom(live.card); });
     $('liveShot').addEventListener('click', function () { live.force = true; live.hold = false; live.lastRes = null; live.best = null; live.tries = 0; liveState('seen', 'Đang chụp…'); });
     document.addEventListener('visibilitychange', function () { if (document.hidden && live.on) liveStop(); });
   }
