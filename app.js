@@ -58,7 +58,7 @@
   function readFile(f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(new Uint8Array(r.result)); }; r.onerror = function () { no(new Error('Không đọc được file.')); }; r.readAsArrayBuffer(f); }); }
   function persist() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
   var toastTimer = 0;
-  function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
+  function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.classList.toggle('mk', msg.indexOf('★') >= 0); t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
   // Danh sách nút không đổi thì không dựng lại: dựng lại giữa lúc đang chạm (ví dụ vừa sửa ô điểm rồi chạm ngay vào một nút) làm mất lần chạm đó.
   function sameSig(box, sig) { if (box._sig === sig && box.firstChild) return true; box._sig = sig; return false; }
   function toastAdd(msg, ms) { var t = $('toast'); toast((t.hidden || !t.textContent ? '' : t.textContent + ' ') + msg, ms); }      // nối vào thông báo đang hiện, không đè mất
@@ -123,6 +123,26 @@
     var p = state.pts, k = state.key, ideas = 0, f = k.keys[k.codes[0]];
     f.p2.forEach(function (q) { ideas += q.length; });
     return Math.round((k.n1 * p.p1 + (p.p2mode === 'ladder' ? k.n2 : ideas * p.p2) + k.n3 * p.p3) * 100) / 100;
+  }
+  /* Học sinh cần lưu ý: thầy cô tự đánh dấu một số em (ví dụ các em được đánh giá theo kế hoạch riêng). Khi chấm trúng bài của em đó, app báo vàng.
+     Dấu chỉ lưu trên máy này (state.marks, khoá = lớp + họ tên), theo em đó qua mọi môn và cột điểm, không ghi vào file sổ điểm hay ảnh bài.
+     Máy chụp đang ghép nhận dấu từ máy tính (s.mk). App không ghi lý do đánh dấu ở bất cứ đâu. */
+  function markKey(s) { return (state.cls ? state.cls.lop || '' : '') + '|' + nameKey(s.name); }
+  function isMarked(s) { return !!s && (!!s.mk || !!(state.marks && state.cls && !state.remote && state.marks[markKey(s)])); }
+  function markedOf(stt) { return stt !== null && stt !== undefined && isMarked(student(stt)); }
+  function markCount() { return state.cls ? state.cls.students.filter(isMarked).length : 0; }
+  function markOpen() { markRender(); $('markPanel').hidden = false; }
+  function markRender() {
+    var box = $('markList'), c = state.cls; box.textContent = ''; if (!c) return;
+    c.students.forEach(function (st) {
+      var on = isMarked(st);
+      box.appendChild(el('button', { type: 'button', className: 'chip mk', role: 'checkbox', 'aria-checked': on ? 'true' : 'false', on: { click: function () {
+        var k = markKey(st); if (!state.marks) state.marks = {};
+        if (state.marks[k]) delete state.marks[k]; else state.marks[k] = 1;
+        persist(); markRender(); renderAll(); lastSig = ''; pairSync();
+      } } }, [el('b', { text: (on ? '★ ' : '') + st.stt + '. ' + st.name })]));
+    });
+    var n = markCount(); $('markNote').textContent = 'Lớp ' + (c.lop || '') + ': đang đánh dấu ' + n + ' em. Bấm vào tên để đánh dấu hoặc bỏ dấu. Khi chấm trúng bài của em được đánh dấu, app báo vàng. Dấu chỉ lưu trên máy này, không ghi vào file sổ điểm hay ảnh bài.';
   }
   function student(stt) { return state.cls ? state.cls.students.filter(function (s) { return s.stt === stt; })[0] || null : null; }
   function colKey(c) { return c.id !== undefined ? c.id : c.c; }
@@ -814,7 +834,7 @@
     if (auto && old && sameSheet(old, res)) { liveCardSet(job, 'dup'); note('Phiếu của em ' + (s ? s.name : '') + ' đã chấm rồi, bỏ qua ảnh trùng.', false, job); return renderScan(); }
     if (auto && (state.pend || []).some(function (p) { return sameSheet(p.res, res) && /^\d+$/.test(res.sbd || ''); })) { liveCardSet(job, 'look', 'đã có trong danh sách chờ xem lại'); note('Phiếu này đã có trong danh sách chờ xem lại.', false, job); return renderScan(); }
     if (!orderOk(res)) { res.who = res.who || { by: 'sbd' }; res.who.order = true; }
-    if (auto && isClean(res)) { commit(res, url); liveCardSet(job, 'ok'); note('Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
+    if (auto && isClean(res)) { commit(res, url); liveCardSet(job, 'ok'); note((isMarked(s) ? '★ HỌC SINH CẦN LƯU Ý · ' : '') + 'Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
     else {
       var p = addPend(res, url); liveCardSet(job, 'look', pendWhy(res));
       if (!contOn() && !cur && !live.on) openPend(p.id, false);                        // kiểu chấm từng phiếu: mở ngay để thầy cô xem
@@ -823,7 +843,7 @@
     renderScan();
   }
   function note(msg, ok, job) {
-    if (live.on) { $('liveLast').textContent = (job && job.no ? 'Bài ' + job.no + ': ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : ''); if (!ok) beep(false); liveCount(); }
+    if (live.on) { $('liveLast').textContent = (job && job.no ? 'Bài ' + job.no + ': ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : '') + (msg.indexOf('★') >= 0 ? ' mk' : ''); if (!ok) beep(false); liveCount(); }
     else if (contOn() || (job && job.auto)) toast(msg, 2200);
   }
   /* ---------- phiếu chờ xem lại ---------- */
@@ -983,10 +1003,11 @@
     var res = c.res, s = student(res.stt), g = grade(res), m = maxTN(), look = c.st === 'look', old = c.st === 'dup' && res.stt !== null ? state.results[res.stt] : null;
     var doubt = liveDoubt(res), noScore = look && doubt;
     var score = noScore ? 'Cần xem lại' : c.st === 'dup' ? (old ? fmt(total(old)) : '–') : c.st === 'ok' ? fmt(total(res)) : look ? (g ? fmt(g.tn) : '–') : (g && !doubt && res.stt !== null ? fmt(g.tn) : '…');
-    box.className = 'livecard' + (noScore ? ' look' : '') + (look && !noScore ? ' warn' : '') + (c.st === 'wait' ? ' wait' : '');
+    var mk = isMarked(s);
+    box.className = 'livecard' + (noScore ? ' look' : '') + (look && !noScore ? ' warn' : '') + (c.st === 'wait' ? ' wait' : '') + (mk ? ' mk' : '');
     $('lcScore').textContent = score;
-    $('lcName').textContent = s ? s.stt + '. ' + s.name : (c.st === 'wait' ? 'Đang tìm tên học sinh…' : 'Chưa rõ học sinh');
-    var sub = 'Bài ' + c.n + (madeOf(res) ? ' · mã đề ' + madeOf(res) : '');
+    $('lcName').textContent = s ? (mk ? '★ ' : '') + s.stt + '. ' + s.name : (c.st === 'wait' ? 'Đang tìm tên học sinh…' : 'Chưa rõ học sinh');
+    var sub = (mk ? 'HỌC SINH CẦN LƯU Ý · ' : '') + 'Bài ' + c.n + (madeOf(res) ? ' · mã đề ' + madeOf(res) : '');
     if (look) sub += ' · cần xem lại: ' + (c.why || 'thầy cô kiểm tra');
     else if (c.st === 'dup') sub += ' · em này đã chấm trước đó, giữ điểm cũ';
     else if (c.st === 'ok') sub += ' · điểm trắc nghiệm' + (m !== null ? ', tối đa ' + fmt(m) : '');
@@ -1209,7 +1230,7 @@
     var it = seq2.list[seq2.i], r = it && state.results[it.stt]; if (!r) return seqClose();
     var g = grade(r), n = seq2.list.length, tl = r.tl !== null && r.tl !== undefined;
     $('seqPos').textContent = 'Tờ ' + (seq2.i + 1) + '/' + n + ' · bài chấm thứ ' + it.no;
-    $('seqName').textContent = it.name;
+    $('seqName').textContent = (markedOf(it.stt) ? '★ ' : '') + it.name; $('seqName').classList.toggle('mkname', markedOf(it.stt));
     $('seqInfo').textContent = 'STT ' + it.stt + (it.sbd ? ' · SBD ' + it.sbd : (r.sbd ? ' · SBD tô trên phiếu ' + r.sbd : '')) + ' · mã đề ' + (madeOf(r) || '?');
     $('seqScore').textContent = fmt(total(r));
     $('seqParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + (tl ? ' + tự luận ' + fmt(r.tl) : '') : 'Chưa tính được điểm (mã đề không có trong đáp án)';
@@ -1379,6 +1400,7 @@
     $('rvScore').textContent = g ? fmt(round2(g.tn + (res.tl || 0))) : '–';
     $('rvParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · I: ' + g.n1 + '/' + k.n1 + ' · II: ' + g.n2 + ' ý · III: ' + g.n3 + '/' + k.n3 : 'Chưa có mã đề nên chưa tính điểm';
     var box = $('rvFlags'); box.textContent = '';
+    if (markedOf(res.stt)) box.appendChild(el('div', { className: 'markbar', text: '★ Học sinh cần lưu ý (thầy cô đã đánh dấu em này)' }));
     var by = res.who ? res.who.by : null, other = by === 'lech' ? student(res.who.sbdStt) : null;
     if (by === 'lech') box.appendChild(el('div', { className: 'alert', text: 'Số báo danh tô là của em ' + (other ? other.name : '?') + ', nhưng tên viết tay là em khác. App đang chọn theo tên viết tay, thầy cô kiểm tra lại.' }));
     if (by === 'lech-nhe') box.appendChild(el('div', { className: 'alert', text: 'Tên viết tay đọc được không khớp rõ với số báo danh. App đang chọn theo số báo danh, thầy cô kiểm tra lại.' }));
@@ -1461,7 +1483,12 @@
   }
 
   /* ---------- thẻ Bảng điểm ---------- */
+  function renderMarkBtn() {
+    var b = $('btnMarks'); if (!b) return; b.hidden = !state.cls || !!state.remote;
+    var n = markCount(); b.textContent = '★ Đánh dấu học sinh cần lưu ý' + (n ? ' (đang đánh dấu ' + n + ' em)' : '');
+  }
   function renderTable() {
+    renderMarkBtn();
     var tb = $('tbody'), c = state.cls, col = colOf(); tb.textContent = '';
     var d = doneCount(), n = c ? c.students.length : 0, sum = 0, cnt = 0, book = isBook() && !!col && !state.remote;
     if (book) loadInBook();
@@ -1470,12 +1497,12 @@
     else c.students.forEach(function (s) {
       var r = state.results[s.stt], g = r ? grade(r) : null, t = r ? total(r) : null;
       if (t !== null) { sum += t; cnt++; }
-      var warn = r && relevantFlags(r).some(needLook);
+      var warn = r && relevantFlags(r).some(needLook), mk = isMarked(s);
       var name = r ? el('button', { type: 'button', text: s.name, on: { click: function () { openExisting(s.stt); } } }) : document.createTextNode(s.name);
       var tl = r ? el('input', { id: 'tl_' + s.stt, inputMode: 'decimal', className: 'num', 'aria-label': 'Điểm tự luận của ' + s.name, value: r.tl === null || r.tl === undefined ? '' : fmt(r.tl),
         on: { change: function (e) { var v = num(e.target.value); r.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? r.tl : v); persist(); renderAll(); } } }) : null;
       var cells = [el('td', { className: 'num', text: String(s.stt) }),
-        el('td', { className: 'l nm' }, [name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
+        el('td', { className: 'l nm' }, [mk ? el('span', { className: 'pill mark', text: '★ lưu ý', style: 'margin-right:6px' }) : null, name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
       if (r) cells.push(el('td', { className: 'num', text: madeOf(r) }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
       else {
         var ti = state.tlImp && state.tlImp.map[s.stt], gone = book && state.wrote && state.wrote[s.stt], have = book && inBook.id === inBookId() && inBook.sc ? (inBook.sc[s.stt] || {})[col.c] : undefined, kids;
@@ -1490,7 +1517,7 @@
         else kids = [el('span', { className: 'pill idle', text: ti ? 'chưa chấm trắc nghiệm · tự luận ' + fmt(ti.v) : 'chưa chấm' })];
         cells.push(el('td', { colSpan: 4 }, kids));
       }
-      tb.appendChild(el('tr', null, cells));
+      tb.appendChild(el('tr', mk ? { className: 'mk' } : null, cells));
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 100) / 100) : '–'; $('sCol').textContent = col ? col.label : '–';
     $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); if ($('btnPics')) $('btnPics').disabled = !cnt; if ($('btnSeq')) $('btnSeq').disabled = !localCount(); $('btnSave').disabled = !((cnt || pendingClears()) && col) || !!state.remote; $('btnReset').disabled = !localCount();
@@ -2008,7 +2035,7 @@
   function setupMsg() {
     var col = colOf();
     return { t: 'setup', sid: sidNow(), lop: state.cls.lop, col: col ? col.label : '', classes: catalog(), subjects: subjCat(), book: state.cls.bookId || '',
-      students: state.cls.students.map(function (s) { return { stt: s.stt, name: s.name, sbd: s.sbd || '' }; }), others: othersSbd(), key: state.key, pts: state.pts,
+      students: state.cls.students.map(function (s) { var o = { stt: s.stt, name: s.name, sbd: s.sbd || '' }; if (isMarked(s)) o.mk = 1; return o; }), others: othersSbd(), key: state.key, pts: state.pts,
       ai: state.ai && state.ai.key ? { key: state.ai.key, model: state.ai.model, models: state.ai.models || [] } : null,
       done: Object.keys(state.results).map(Number) };
   }
@@ -2079,7 +2106,7 @@
     }
     if (!state.pair || !state.pair.on || !ready()) return;
     lastNeed = '';
-    var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys, sm.ai && [sm.ai.key, sm.ai.models]]), dn = JSON.stringify(sm.done);
+    var sm = setupMsg(), sig = JSON.stringify([sm.sid, sm.col, sm.pts, sm.key.keys, sm.ai && [sm.ai.key, sm.ai.models], sm.students.filter(function (x) { return x.mk; }).map(function (x) { return x.stt; })]), dn = JSON.stringify(sm.done);
     if (sig !== lastSig) { lastSig = sig; lastDone = dn; pairCast(sm); }
     else if (dn !== lastDone) { lastDone = dn; pairCast({ t: 'done', done: sm.done }); }
   }
@@ -2146,7 +2173,7 @@
       if (!same) wipeWork(pendFor(Array.isArray(m.students) ? m.students : [])); r.ai = m.ai && m.ai.key ? { key: String(m.ai.key), model: String(m.ai.model || ''), models: Array.isArray(m.ai.models) ? m.ai.models.map(String).slice(0, 8) : [] } : null;
       if (r.ai && oldAi && oldAi.key === r.ai.key && oldAi.model && r.ai.models.indexOf(oldAi.model) >= 0) r.ai.model = oldAi.model;   // giữ model máy này đã dò thấy đang rảnh
       state.cls = { remote: true, fileName: '', b64: null, lop: m.lop, isXls: true, columns: [{ c: 0, label: m.col, group: '', filled: 0, hidden: false }],
-        students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name, sbd: s.sbd ? String(s.sbd) : '' }; }),
+        students: m.students.map(function (s) { return { r: -1, stt: s.stt, name: s.name, sbd: s.sbd ? String(s.sbd) : '', mk: !!s.mk }; }),
         others: (Array.isArray(m.others) ? m.others : []).slice(0, 80).map(function (o) { return { lop: String(o && o.lop || '').slice(0, 12), sbd: (o && Array.isArray(o.sbd) ? o.sbd : []).slice(0, 200).map(function (x) { return String(x).slice(0, 12); }) }; }) };
       state.col = 0; state.key = m.key; state.pts = m.pts;
       link.status = 'on'; persist(); renderAll(); repend(); linkFlush(); if (r.ai) aiWarm(!same);
@@ -2238,7 +2265,7 @@
     if (data && data.v === 1) saved = data;
     else { try { saved = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) {} }
     state = (saved && saved.v === 1) ? saved : fresh();
-    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = []; if (!state.books) state.books = []; if (!state.arch) state.arch = {}; if (!state.keys) state.keys = {};
+    if (!state.pts) state.pts = fresh().pts; if (!state.results) state.results = {}; if (!state.pend) state.pend = []; if (!state.books) state.books = []; if (!state.arch) state.arch = {}; if (!state.keys) state.keys = {}; if (!state.marks) state.marks = {};
     [state.key].concat(Object.keys(state.keys).map(function (k) { return state.keys[k]; })).forEach(function (k) { if (k && !k.at) k.at = Date.now(); });
     renderAll(); setTab(state.tab || 'setup');
     idbOpen().then(function () { renderScan(); });      // ảnh của phiếu chờ xem lại nằm trong IndexedDB: mở xong mới vẽ được dải họ tên
@@ -2304,6 +2331,9 @@
   });
   ['btnHome', 'clsHome'].forEach(function (id) { if ($(id)) $(id).addEventListener('click', goHome); });
   if ($('clsClose')) $('clsClose').addEventListener('click', function () { $('clsPanel').hidden = true; });
+  $('btnMarks').addEventListener('click', markOpen);
+  $('markClose').addEventListener('click', function () { $('markPanel').hidden = true; });
+  $('markDone').addEventListener('click', function () { $('markPanel').hidden = true; });
   if ($('btnClaudeOn')) { $('btnClaudeOn').addEventListener('click', claudeOn); $('btnClaudeOff').addEventListener('click', claudeOff); }
   if ($('btnSeq')) {
     $('btnSeq').addEventListener('click', seqOpen); $('seqClose').addEventListener('click', seqClose);
