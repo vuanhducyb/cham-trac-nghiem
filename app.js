@@ -1839,22 +1839,50 @@
   function kill(p) { try { if (p) p.destroy(); } catch (e) {} }
 
   // --- máy nạp dữ liệu ---
+  /* Chỉ một cửa sổ của app trên mỗi máy được ghép máy. Trình duyệt cấp một "khoá" cho cửa sổ mở trước; cửa sổ mở sau biết mình là bản thứ hai.
+     (Trình duyệt không hỗ trợ thì coi như chỉ có một cửa sổ.) */
+  var dupWindow = false;
+  function soleWindow() {
+    return new Promise(function (ok) {
+      try {
+        if (!navigator.locks || !navigator.locks.request) return ok(true);
+        var done = false; setTimeout(function () { if (!done) { done = true; ok(true); } }, 1500);
+        navigator.locks.request('ctn-app-window', { ifAvailable: true }, function (lock) {
+          if (!done) { done = true; ok(!!lock); }
+          return lock ? new Promise(function () {}) : undefined;      // giữ khoá cho tới khi đóng cửa sổ
+        }).catch(function () {});
+      } catch (e) { ok(true); }
+    });
+  }
   function pairStart() {
     if (!ready()) { toast('Máy này chưa ghép được: hãy nạp sổ điểm, chọn cột điểm và nạp đáp án ở đầu thẻ Thiết lập trước.', 6000); try { $('st1').scrollIntoView({ block: 'start' }); } catch (e) {} return; }
+    if (dupWindow) return toast('App đang mở ở một cửa sổ khác trên máy này. Hãy ghép máy ở cửa sổ đó, hoặc đóng nó rồi tải lại trang này.', 8000);
     if (!state.pair) state.pair = { code: randCode(10), allowed: [] };
     state.pair.on = true; persist(); pairOpen(0); renderPair();
     try { $('pairCard').scrollIntoView({ block: 'start' }); } catch (e) {}
   }
   function pairStop() { kill(pair.peer); pair.peer = null; pair.conns = []; pair.status = 'off'; state.pair = null; persist(); renderPair(); }
+  /* Máy tính giữ mã ghép trên máy chủ ghép. Khi mạng chập chờn hoặc trang bị tải lại, phiên cũ có thể chưa kịp nhả mã,
+     và máy chủ từ chối phiên mới ("unavailable-id"). Vì vậy mỗi lần ghép có một khoá riêng (token), lưu cùng mã ghép:
+     phiên mới mang đúng khoá đó được máy chủ nhận lại mã ngay. Nếu vẫn bị từ chối (bản app cũ không có khoá, hoặc một cửa sổ khác
+     đang giữ mã) thì tự thử lại khoảng 2 phút rồi mới báo lỗi. */
   function pairOpen(tries) {
     kill(pair.peer); pair.conns = []; pair.status = 'opening'; lastSig = lastDone = '';
-    var p = pair.peer = new Peer('ctn-' + state.pair.code, peerOpts());
-    p.on('open', function () { if (pair.peer === p) { pair.status = 'on'; renderPair(); } });
+    if (!state.pair.token) { state.pair.token = randCode(24).toLowerCase(); persist(); }
+    var opts = {}, po = peerOpts(); Object.keys(po).forEach(function (k) { opts[k] = po[k]; }); opts.token = state.pair.token;
+    var p = pair.peer = new Peer('ctn-' + state.pair.code, opts);
+    // Khi máy chủ cho phiên mới nhận lại mã bằng khoá, nó không gửi tín hiệu "open" nữa: đường truyền đã thông mà không có lỗi thì coi như đã sẵn sàng.
+    setTimeout(function () {
+      if (pair.peer !== p || pair.status !== 'opening') return;
+      var ws = p.socket && p.socket._socket;
+      if (ws && ws.readyState === 1) { pair.status = 'on'; pair.wait = false; renderPair(); }
+    }, 4000);
+    p.on('open', function () { if (pair.peer === p) { pair.status = 'on'; pair.wait = false; renderPair(); } });
     p.on('connection', function (c) { if (pair.peer === p) hostConn(c); });
     p.on('disconnected', function () { if (pair.peer === p && !p.destroyed) setTimeout(function () { try { if (pair.peer === p && !p.destroyed) p.reconnect(); } catch (e) {} }, 2000); });
     p.on('error', function (e) {
       if (pair.peer !== p || e.type === 'peer-unavailable') return;
-      if (e.type === 'unavailable-id' && tries < 6) { setTimeout(function () { if (pair.peer === p && state.pair && state.pair.on) pairOpen(tries + 1); }, 2500); return; }
+      if (e.type === 'unavailable-id' && tries < 40) { pair.wait = tries >= 3; renderPair(); setTimeout(function () { if (pair.peer === p && state.pair && state.pair.on) pairOpen(tries + 1); }, 3000); return; }
       if (pair.status === 'opening') { pair.status = 'error'; pair.err = e.type || ''; renderPair(); }
     });
     renderPair();
@@ -2106,8 +2134,11 @@
       if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(pairBase() + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
       $('pairCode').textContent = 'Mã ghép: ' + code.slice(0, 5) + ' ' + code.slice(5);
       var n = pair.conns.length;
-      $('pairStatus').textContent = pair.status === 'opening' ? 'Đang mở kết nối…'
-        : pair.status === 'error' ? 'Không mở được kết nối ghép' + (pair.err ? ' (' + pair.err + ')' : '') + '. Kiểm tra mạng, bấm Dừng ghép rồi thử lại.'
+      $('pairStatus').textContent = pair.status === 'opening' && pair.wait ? 'Đang chờ máy chủ ghép nhận lại mã (do mạng vừa chập chờn hoặc trang vừa tải lại). App tự thử lại, thường mất dưới một phút…'
+        : pair.status === 'opening' ? 'Đang mở kết nối…'
+        : pair.status === 'error' ? (pair.err === 'unavailable-id'
+            ? 'Mã ghép này đang bị một cửa sổ khác của app giữ. Đóng các cửa sổ hoặc tab khác đang mở app trên máy này, rồi bấm Dừng ghép và bật ghép lại để lấy mã mới (điện thoại bấm Ngắt ghép rồi quét mã mới).'
+            : 'Không mở được kết nối ghép' + (pair.err ? ' (' + pair.err + ')' : '') + '. Kiểm tra mạng, bấm Dừng ghép rồi thử lại.')
         : n ? 'Đã ghép ' + n + ' máy chụp. Bài chấm xong tự hiện ở thẻ Bảng điểm.' : 'Sẵn sàng. Chưa có máy nào ghép.';
     }
     if (rm) {
@@ -2154,9 +2185,13 @@
     document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); if (aiConf()) aiWarm(); } });
     if (CAN_PAIR) {
       var m = /^#ghep=([A-Za-z0-9]{8,16})$/.exec(location.hash || '');
-      if (m) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} linkJoin(m[1]); }
-      else if (state.remote) linkOpen();
-      else if (state.pair && state.pair.on && state.cls && state.col !== null) pairOpen(0);      // kể cả khi đáp án còn chờ xác nhận: máy chụp vào được và được báo
+      var hashCode = m ? m[1] : ''; if (m) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+      soleWindow().then(function (sole) {
+        if (!sole) { dupWindow = true; if ($('dupNote')) $('dupNote').hidden = false; renderPair(); return; }
+        if (hashCode) linkJoin(hashCode);
+        else if (state.remote) linkOpen();
+        else if (state.pair && state.pair.on && state.cls && state.col !== null) pairOpen(0);
+      });
     }
   }
 
