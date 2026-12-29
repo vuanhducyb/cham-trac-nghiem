@@ -2019,22 +2019,31 @@
     if (unsent) ask('Còn ' + unsent + ' bài chưa gửi về máy tính. Ngắt ghép sẽ mất các bài này. Vẫn ngắt?', 'Ngắt ghép').then(function (y) { if (y) go(); });
     else go();
   }
+  /* link.why: vì sao chưa nối được, để báo đúng việc cần làm trên điện thoại.
+     nohost = máy chủ ghép không thấy máy tính nào mang mã này (máy tính chưa mở app, chưa bật ghép, hoặc đã đổi mã);
+     ice    = thấy máy tính nhưng hai máy không mở được đường nối trực tiếp (hai mạng khác nhau chặn nhau);
+     net    = điện thoại không vào được máy chủ ghép. */
   function linkOpen() {
-    clearTimeout(link.timer); kill(link.peer); link.conn = null; link.status = 'connecting'; renderPair();
+    clearTimeout(link.timer); clearTimeout(link.iceT); kill(link.peer); link.conn = null; link.status = 'connecting'; renderPair();
     var p = link.peer = new Peer('ctn-p-' + randCode(12), peerOpts());
     p.on('open', function () {
       if (link.peer !== p || !state.remote) return;
       var c = link.conn = p.connect('ctn-' + state.remote.code, { reliable: true });
-      c.on('open', function () { if (link.conn !== c) return; link.status = 'waiting'; renderPair(); try { c.send({ t: 'hello', dev: state.dev, name: deviceName() }); } catch (e) {} });
+      link.iceT = setTimeout(function () { if (link.conn === c && link.status === 'connecting') linkRetry('ice'); }, 14000);
+      c.on('open', function () { if (link.conn !== c) return; clearTimeout(link.iceT); link.why = ''; link.status = 'waiting'; renderPair(); try { c.send({ t: 'hello', dev: state.dev, name: deviceName() }); } catch (e) {} });
       c.on('data', function (m) { if (link.conn === c) linkData(m); });
       c.on('close', function () { if (link.conn === c) linkRetry(); });
       c.on('error', function () { if (link.conn === c) linkRetry(); });
     });
     p.on('disconnected', function () { if (link.peer === p && !p.destroyed) setTimeout(function () { try { if (link.peer === p && !p.destroyed) p.reconnect(); } catch (e) {} }, 2000); });
-    p.on('error', function () { if (link.peer === p && link.status !== 'on') linkRetry(); });
+    p.on('error', function (e) {
+      if (link.peer !== p || link.status === 'on') return;
+      var t = e && e.type; linkRetry(t === 'peer-unavailable' ? 'nohost' : (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed' ? 'net' : ''));
+    });
   }
-  function linkRetry() {
+  function linkRetry(why) {
     if (!state.remote) return;
+    clearTimeout(link.iceT); if (why) link.why = why;
     link.status = 'lost'; renderPair(); renderScan(); clearTimeout(link.timer);
     link.timer = setTimeout(function () { if (state.remote) linkOpen(); }, 4000);
   }
@@ -2106,6 +2115,13 @@
       $('linkInfo').textContent = state.cls ? 'Đang ghép với máy tính: ' + (r.lop ? 'lớp ' + r.lop + ' · ' : '') + 'cột ' + r.col + ' · ' + state.cls.students.length + ' học sinh' + (r.ai ? ' · tự nhận tên: bật' : '') : 'Đang ghép với máy tính bằng mã ' + r.code;
       var st = { on: ['good', 'Đã kết nối'], connecting: ['idle', 'Đang kết nối…'], waiting: ['warn', 'Chờ máy tính bấm Cho phép'], lost: ['warn', 'Mất kết nối, đang nối lại…'] }[link.status] || ['idle', 'Chưa kết nối'];
       $('linkPill').className = 'pill ' + st[0]; $('linkPill').textContent = st[1];
+      if ($('linkWhy')) {
+        var why = link.status === 'on' || link.status === 'waiting' ? '' : (link.why || ''), wt = '';
+        if (why === 'nohost') wt = 'Không tìm thấy máy tính nào đang ghép bằng mã ' + r.code + '. Kiểm tra trên máy tính: app đang mở, đã nạp sổ điểm, đã chọn cột điểm, và mục "Ghép hai máy" đang bật (đang hiện mã QR). Nếu máy tính vừa chuyển sang bản khác của app (ví dụ bản chạy bằng file exe) hoặc đã bấm Dừng ghép thì mã đã đổi: bấm "Ngắt ghép" ở dưới rồi quét mã QR mới trên máy tính.';
+        else if (why === 'ice') wt = 'Đã thấy máy tính nhưng hai máy không nối được với nhau qua mạng hiện tại. Thường do điện thoại dùng 4G/5G còn máy tính dùng Wi-Fi của trường. Cách xử lý: cho điện thoại và máy tính dùng chung một Wi-Fi, hoặc bật điểm phát sóng trên điện thoại rồi cho máy tính bắt mạng đó.';
+        else if (why === 'net') wt = 'Điện thoại không vào được máy chủ ghép máy. Kiểm tra mạng của điện thoại; app sẽ tự nối lại.';
+        $('linkWhy').hidden = !wt; $('linkWhy').textContent = wt;
+      }
     }
   }
 
