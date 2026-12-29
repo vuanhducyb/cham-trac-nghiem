@@ -58,7 +58,7 @@
   function readFile(f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(new Uint8Array(r.result)); }; r.onerror = function () { no(new Error('Không đọc được file.')); }; r.readAsArrayBuffer(f); }); }
   function persist() { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} }
   var toastTimer = 0;
-  function toast(msg, ms) { var t = $('toast'); t.textContent = msg; t.classList.toggle('mk', msg.indexOf('★') >= 0); t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
+  function toast(msg, ms) { var t = $('toast'); t.textContent = msg;  t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3200); }
   // Danh sách nút không đổi thì không dựng lại: dựng lại giữa lúc đang chạm (ví dụ vừa sửa ô điểm rồi chạm ngay vào một nút) làm mất lần chạm đó.
   function sameSig(box, sig) { if (box._sig === sig && box.firstChild) return true; box._sig = sig; return false; }
   function toastAdd(msg, ms) { var t = $('toast'); toast((t.hidden || !t.textContent ? '' : t.textContent + ' ') + msg, ms); }      // nối vào thông báo đang hiện, không đè mất
@@ -124,7 +124,7 @@
     f.p2.forEach(function (q) { ideas += q.length; });
     return Math.round((k.n1 * p.p1 + (p.p2mode === 'ladder' ? k.n2 : ideas * p.p2) + k.n3 * p.p3) * 100) / 100;
   }
-  /* Học sinh cần lưu ý: thầy cô tự đánh dấu một số em (ví dụ các em được đánh giá theo kế hoạch riêng). Khi chấm trúng bài của em đó, app báo vàng.
+  /* Học sinh đánh dấu sao: thầy cô tự đánh dấu một số em (ví dụ các em được đánh giá theo kế hoạch riêng). Khi chấm trúng bài của em đó, app chỉ hiện một dấu sao ★ cạnh tên, không kèm chữ.
      Dấu chỉ lưu trên máy này (state.marks, khoá = lớp + họ tên), theo em đó qua mọi môn và cột điểm, không ghi vào file sổ điểm hay ảnh bài.
      Máy chụp đang ghép nhận dấu từ máy tính (s.mk). App không ghi lý do đánh dấu ở bất cứ đâu. */
   function markKey(s) { return (state.cls ? state.cls.lop || '' : '') + '|' + nameKey(s.name); }
@@ -142,7 +142,7 @@
         persist(); markRender(); renderAll(); lastSig = ''; pairSync();
       } } }, [el('b', { text: (on ? '★ ' : '') + st.stt + '. ' + st.name })]));
     });
-    var n = markCount(); $('markNote').textContent = 'Lớp ' + (c.lop || '') + ': đang đánh dấu ' + n + ' em. Bấm vào tên để đánh dấu hoặc bỏ dấu. Khi chấm trúng bài của em được đánh dấu, app báo vàng. Dấu chỉ lưu trên máy này, không ghi vào file sổ điểm hay ảnh bài.';
+    var n = markCount(); $('markNote').textContent = 'Lớp ' + (c.lop || '') + ': đang đánh dấu ' + n + ' em. Bấm vào tên để đánh dấu hoặc bỏ dấu. Khi chấm trúng bài của em được đánh dấu, app hiện dấu sao ★ cạnh tên. Dấu chỉ lưu trên máy này, không ghi vào file sổ điểm hay ảnh bài.';
   }
   function student(stt) { return state.cls ? state.cls.students.filter(function (s) { return s.stt === stt; })[0] || null : null; }
   function colKey(c) { return c.id !== undefined ? c.id : c.c; }
@@ -834,7 +834,7 @@
     if (auto && old && sameSheet(old, res)) { liveCardSet(job, 'dup'); note('Phiếu của em ' + (s ? s.name : '') + ' đã chấm rồi, bỏ qua ảnh trùng.', false, job); return renderScan(); }
     if (auto && (state.pend || []).some(function (p) { return sameSheet(p.res, res) && /^\d+$/.test(res.sbd || ''); })) { liveCardSet(job, 'look', 'đã có trong danh sách chờ xem lại'); note('Phiếu này đã có trong danh sách chờ xem lại.', false, job); return renderScan(); }
     if (!orderOk(res)) { res.who = res.who || { by: 'sbd' }; res.who.order = true; }
-    if (auto && isClean(res)) { commit(res, url); liveCardSet(job, 'ok'); note((isMarked(s) ? '★ HỌC SINH CẦN LƯU Ý · ' : '') + 'Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
+    if (auto && isClean(res)) { commit(res, url); liveCardSet(job, 'ok'); note((isMarked(s) ? '★ ' : '') + 'Đã chấm: ' + res.stt + '. ' + (s ? s.name : '') + ' · ' + fmt(total(res)), true, job); }
     else {
       var p = addPend(res, url); liveCardSet(job, 'look', pendWhy(res));
       if (!contOn() && !cur && !live.on) openPend(p.id, false);                        // kiểu chấm từng phiếu: mở ngay để thầy cô xem
@@ -843,7 +843,7 @@
     renderScan();
   }
   function note(msg, ok, job) {
-    if (live.on) { $('liveLast').textContent = (job && job.no ? 'Bài ' + job.no + ': ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : '') + (msg.indexOf('★') >= 0 ? ' mk' : ''); if (!ok) beep(false); liveCount(); }
+    if (live.on) { $('liveLast').textContent = (job && job.no ? 'Bài ' + job.no + ': ' : '') + msg; $('liveLast').className = 'livelast' + (ok ? ' ok' : ''); if (!ok) beep(false); liveCount(); }
     else if (contOn() || (job && job.auto)) toast(msg, 2200);
   }
   /* ---------- phiếu chờ xem lại ---------- */
@@ -1006,14 +1006,15 @@
     var mk = isMarked(s);
     box.className = 'livecard' + (noScore ? ' look' : '') + (look && !noScore ? ' warn' : '') + (c.st === 'wait' ? ' wait' : '') + (mk ? ' mk' : '');
     $('lcScore').textContent = score;
-    $('lcName').textContent = s ? (mk ? '★ ' : '') + s.stt + '. ' + s.name : (c.st === 'wait' ? 'Đang tìm tên học sinh…' : 'Chưa rõ học sinh');
-    var sub = (mk ? 'HỌC SINH CẦN LƯU Ý · ' : '') + 'Bài ' + c.n + (madeOf(res) ? ' · mã đề ' + madeOf(res) : '');
+    $('lcName').textContent = s ? s.stt + '. ' + s.name : (c.st === 'wait' ? 'Đang tìm tên học sinh…' : 'Chưa rõ học sinh');
+    if (mk) $('lcName').insertBefore(el('span', { className: 'star big', text: '★' }), $('lcName').firstChild);
+    var sub = 'Bài ' + c.n + (madeOf(res) ? ' · mã đề ' + madeOf(res) : '');
     if (look) sub += ' · cần xem lại: ' + (c.why || 'thầy cô kiểm tra');
     else if (c.st === 'dup') sub += ' · em này đã chấm trước đó, giữ điểm cũ';
     else if (c.st === 'ok') sub += ' · điểm trắc nghiệm' + (m !== null ? ', tối đa ' + fmt(m) : '');
     else sub += ' · đang kiểm tra…';
     $('lcSub').textContent = sub;
-    box.setAttribute('aria-label', 'Bài vừa chấm: ' + $('lcName').textContent + ', ' + score + '. Bấm để xem ảnh bài');
+    box.setAttribute('aria-label', 'Bài vừa chấm: ' + (mk ? 'học sinh đã đánh dấu sao, ' : '') + $('lcName').textContent.replace('★', '') + ', ' + score + '. Bấm để xem ảnh bài');
   }
   function liveStillHide() { var st = $('liveStill'); if (!st.hidden) st.hidden = true; }
   function liveStillBack() { if (live.card && live.stillOff !== live.card.n && $('liveStill').width > 300) $('liveStill').hidden = false; }
@@ -1230,7 +1231,7 @@
     var it = seq2.list[seq2.i], r = it && state.results[it.stt]; if (!r) return seqClose();
     var g = grade(r), n = seq2.list.length, tl = r.tl !== null && r.tl !== undefined;
     $('seqPos').textContent = 'Tờ ' + (seq2.i + 1) + '/' + n + ' · bài chấm thứ ' + it.no;
-    $('seqName').textContent = (markedOf(it.stt) ? '★ ' : '') + it.name; $('seqName').classList.toggle('mkname', markedOf(it.stt));
+    $('seqName').textContent = (markedOf(it.stt) ? '★ ' : '') + it.name; 
     $('seqInfo').textContent = 'STT ' + it.stt + (it.sbd ? ' · SBD ' + it.sbd : (r.sbd ? ' · SBD tô trên phiếu ' + r.sbd : '')) + ' · mã đề ' + (madeOf(r) || '?');
     $('seqScore').textContent = fmt(total(r));
     $('seqParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + (tl ? ' + tự luận ' + fmt(r.tl) : '') : 'Chưa tính được điểm (mã đề không có trong đáp án)';
@@ -1400,7 +1401,7 @@
     $('rvScore').textContent = g ? fmt(round2(g.tn + (res.tl || 0))) : '–';
     $('rvParts').textContent = g ? 'Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · I: ' + g.n1 + '/' + k.n1 + ' · II: ' + g.n2 + ' ý · III: ' + g.n3 + '/' + k.n3 : 'Chưa có mã đề nên chưa tính điểm';
     var box = $('rvFlags'); box.textContent = '';
-    if (markedOf(res.stt)) box.appendChild(el('div', { className: 'markbar', text: '★ Học sinh cần lưu ý (thầy cô đã đánh dấu em này)' }));
+    if (markedOf(res.stt)) box.appendChild(el('div', { className: 'markbar', text: '★', title: 'Học sinh đã đánh dấu' }));
     var by = res.who ? res.who.by : null, other = by === 'lech' ? student(res.who.sbdStt) : null;
     if (by === 'lech') box.appendChild(el('div', { className: 'alert', text: 'Số báo danh tô là của em ' + (other ? other.name : '?') + ', nhưng tên viết tay là em khác. App đang chọn theo tên viết tay, thầy cô kiểm tra lại.' }));
     if (by === 'lech-nhe') box.appendChild(el('div', { className: 'alert', text: 'Tên viết tay đọc được không khớp rõ với số báo danh. App đang chọn theo số báo danh, thầy cô kiểm tra lại.' }));
@@ -1485,7 +1486,7 @@
   /* ---------- thẻ Bảng điểm ---------- */
   function renderMarkBtn() {
     var b = $('btnMarks'); if (!b) return; b.hidden = !state.cls || !!state.remote;
-    var n = markCount(); b.textContent = '★ Đánh dấu học sinh cần lưu ý' + (n ? ' (đang đánh dấu ' + n + ' em)' : '');
+    var n = markCount(); b.textContent = '★ Đánh dấu học sinh' + (n ? ' (đang đánh dấu ' + n + ' em)' : '');
   }
   function renderTable() {
     renderMarkBtn();
@@ -1502,7 +1503,7 @@
       var tl = r ? el('input', { id: 'tl_' + s.stt, inputMode: 'decimal', className: 'num', 'aria-label': 'Điểm tự luận của ' + s.name, value: r.tl === null || r.tl === undefined ? '' : fmt(r.tl),
         on: { change: function (e) { var v = num(e.target.value); r.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? r.tl : v); persist(); renderAll(); } } }) : null;
       var cells = [el('td', { className: 'num', text: String(s.stt) }),
-        el('td', { className: 'l nm' }, [mk ? el('span', { className: 'pill mark', text: '★ lưu ý', style: 'margin-right:6px' }) : null, name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
+        el('td', { className: 'l nm' }, [mk ? el('span', { className: 'star', text: '★', title: 'Học sinh đã đánh dấu' }) : null, name, warn ? el('span', { className: 'pill warn', text: 'cần xem', style: 'margin-left:6px' }) : null])];
       if (r) cells.push(el('td', { className: 'num', text: madeOf(r) }), el('td', { className: 'num', text: g ? fmt(g.tn) : '' }), el('td', null, [tl]), el('td', { className: 'num tot', text: fmt(t) }));
       else {
         var ti = state.tlImp && state.tlImp.map[s.stt], gone = book && state.wrote && state.wrote[s.stt], have = book && inBook.id === inBookId() && inBook.sc ? (inBook.sc[s.stt] || {})[col.c] : undefined, kids;
@@ -1517,7 +1518,7 @@
         else kids = [el('span', { className: 'pill idle', text: ti ? 'chưa chấm trắc nghiệm · tự luận ' + fmt(ti.v) : 'chưa chấm' })];
         cells.push(el('td', { colSpan: 4 }, kids));
       }
-      tb.appendChild(el('tr', mk ? { className: 'mk' } : null, cells));
+      tb.appendChild(el('tr', mk ? { className: 'mk' } : null, cells));      // lớp "mk" chỉ để nhận biết hàng, không tô màu
     });
     $('sDone').textContent = d + '/' + n; $('sAvg').textContent = cnt ? fmt(Math.round(sum / cnt * 100) / 100) : '–'; $('sCol').textContent = col ? col.label : '–';
     $('btnDetail').disabled = $('btnCopy').disabled = !(cnt && col); if ($('btnPics')) $('btnPics').disabled = !cnt; if ($('btnSeq')) $('btnSeq').disabled = !localCount(); $('btnSave').disabled = !((cnt || pendingClears()) && col) || !!state.remote; $('btnReset').disabled = !localCount();

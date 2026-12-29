@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_030">
+<meta name="ctn-ver" content="v_031">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -84,17 +84,12 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .pts input{text-align:right}
 .pts .wide{grid-column:1/-1}
 .note{font-size:13px;color:var(--muted)}
-/* Học sinh cần lưu ý: màu vàng, giống nhau ở nền sáng và nền tối để nhận ra ngay */
-.pill.mark{background:#fde047;color:#422006}
-tr.mk td{background:#fef08a;color:#422006}tr.mk td button{color:#422006}
+/* Học sinh đã đánh dấu: chỉ một dấu sao màu hổ phách cạnh tên, không tô nền, không kèm chữ */
+.star{color:#d97706;font-weight:800;margin-right:6px}.star.big{font-size:1.35em;line-height:1}td.nm .star{float:left}
 .marklist{display:flex;flex-direction:column;gap:8px}
 .chip.mk{align-items:flex-start;text-align:left;min-height:48px;width:100%}
-.chip.mk[aria-checked="true"]{background:#fde047;border-color:#ca8a04;color:#422006}
-.markbar{border-radius:10px;padding:10px 12px;font-size:15px;font-weight:700;background:#fde047;color:#422006}
-.mkname{background:#fde047;color:#422006;padding:0 6px;border-radius:6px}
-#toast.mk{background:#fde047;color:#422006;font-weight:700}
-.livecard.mk{background:#fde047;box-shadow:0 0 0 4px #ca8a04 inset}.livecard.mk #lcSub{color:#422006;font-weight:700}
-#liveLast.mk{color:#fde047;font-weight:700}
+.chip.mk[aria-checked="true"]{border-color:#d97706;border-width:2px}
+.markbar{font-size:26px;line-height:1;font-weight:800;color:#d97706}
 .alert{border-radius:10px;padding:10px 12px;font-size:14px;background:var(--warn-bg);color:var(--warn)}
 .alert.bad{background:var(--bad-bg);color:var(--bad)}
 .qr{align-self:center;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -310,7 +305,7 @@ td.tot{font-weight:700}
     <thead><tr><th>TT</th><th class="l">Họ và tên</th><th>Mã</th><th>TN</th><th>TL</th><th>Điểm</th></tr></thead>
     <tbody id="tbody"><tr><td colspan="6" class="l muted">Chưa nạp sổ điểm.</td></tr></tbody>
   </table></div>
-  <button class="btn full" id="btnMarks" hidden style="margin-top:10px">★ Đánh dấu học sinh cần lưu ý</button>
+  <button class="btn full" id="btnMarks" hidden style="margin-top:10px">★ Đánh dấu học sinh</button>
   <div class="tlbox" id="tlBox" hidden>
     <div class="two"><button class="btn" id="btnTl">Nạp điểm tự luận</button><button class="btn" id="btnTlClear" hidden>Bỏ điểm tự luận</button></div>
     <input class="vh" type="file" id="fTl" accept=".json,application/json">
@@ -437,7 +432,7 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
   </div>
 </div>
 <div class="panel" id="markPanel" hidden role="dialog" aria-modal="true" aria-labelledby="markTitle">
-  <div class="head"><h2 id="markTitle">Học sinh cần lưu ý</h2><button class="btn" id="markClose">Đóng</button></div>
+  <div class="head"><h2 id="markTitle">Đánh dấu học sinh ★</h2><button class="btn" id="markClose">Đóng</button></div>
   <div class="body"><div class="wrap">
     <p class="note" id="markNote"></p>
     <div class="marklist" id="markList"></div>
@@ -471,11 +466,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=66e261bb"></script>
-<script src="peerjs.min.js?v=66e261bb"></script>
-<script src="qrcode.js?v=66e261bb"></script>
-<script src="omr.js?v=66e261bb"></script>
-<script src="xls.js?v=66e261bb"></script>
-<script src="app.js?v=66e261bb"></script>
+<script src="xlsx.full.min.js?v=ba0be7ae"></script>
+<script src="peerjs.min.js?v=ba0be7ae"></script>
+<script src="qrcode.js?v=ba0be7ae"></script>
+<script src="omr.js?v=ba0be7ae"></script>
+<script src="xls.js?v=ba0be7ae"></script>
+<script src="app.js?v=ba0be7ae"></script>
 </body>
 </html>
