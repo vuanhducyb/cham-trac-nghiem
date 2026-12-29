@@ -1,7 +1,7 @@
 /* Bộ nhớ đệm: có mạng thì lấy bản mới nhất, mất mạng thì dùng bản đã lưu. */
 var CACHE = 'ctn-' + '82a9f642', FILES = ['./', 'index.html', 'omr.js', 'xls.js', 'app.js', 'xlsx.full.min.js', 'peerjs.min.js', 'qrcode.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); })); });
-self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
+self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE && k.indexOf('ctn-') === 0; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
 self.addEventListener('fetch', function (e) {
   var r = e.request; if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
   var net = r.mode === 'navigate' ? new Request(r.url, { cache: 'no-cache' }) : r;      // trang chính: luôn hỏi máy chủ xem có bản mới
