@@ -216,9 +216,14 @@
     var books = state.books || [], lb = $('lops'); $('st1note').hidden = !!c || !!books.length;
     $('btnCls').textContent = c || books.length ? 'Nạp thêm hoặc đổi file sổ điểm' : 'Chọn file sổ điểm';
     lb.hidden = $('lopsH').hidden = $('btnBooksClear').hidden = !books.length || rm; if (rm || !books.length) { lb.textContent = ''; lb._sig = ''; }
-    if (!rm && books.length) khoiList(lb, books.map(function (bk) {
-      return { id: bk.id, title: bookTitle(bk), list: bk.classes.map(function (k) { return { lop: k.lop, sub: k.parts[0].students.length + ' HS', on: !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop) }; }) };
-    }), uiKhoi, function (id) { uiKhoi = id; renderSetup(); }, function (id, lop) { pickClass(id, lop, true, true); });
+    if (!rm && books.length) khoiList(lb, khoiGroups(function (bk, k) { return { lop: k.lop, sub: k.parts[0].students.length + ' HS', on: !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop) }; })
+      .map(function (g) { return { id: g.id, title: g.title, tag: g.tag, list: g.list }; }), uiKhoi, function (id) { uiKhoi = id; renderSetup(); }, function (id, lop) { pickClass(id.split('|')[0], lop, true, true); });
+    if ($('sbdNote')) {
+      var si = c && c.kind === 'chung' && !rm ? c.sbdInfo : null; $('sbdNote').hidden = !si;
+      if (si) $('sbdNote').textContent = si.src
+        ? 'Sổ vnEdu không có số báo danh: app lấy số báo danh từ Sổ điểm chung của lớp ' + c.lop + ' đã nạp, khớp theo họ tên được ' + si.n + '/' + si.total + ' em.' + (si.n < si.total ? ' Phiếu của em chưa khớp sẽ vào "Cần xem lại" để thầy cô chọn tên.' : '')
+        : 'Sổ vnEdu không có số báo danh. Thầy cô nạp thêm file "Sổ điểm chung" của khối ' + gradeOf(c.lop) + ' ở bước 1 để app nhận học sinh theo số báo danh trên phiếu. Nếu không nạp, mỗi phiếu thầy cô phải tự chọn tên (hoặc bật đọc tên bằng AI).';
+    }
     var bf = $('bookFiles');
     if (bf) {
       bf.hidden = !books.length || rm;
@@ -269,7 +274,7 @@
       if (i >= list.length) return finish();
       return readFile(list[i]).then(function (u8) {
         var bk = null; try { bk = XlsTool.readBook(u8); } catch (e) { bk = null; }
-        if (bk) added.push({ name: list[i].name, u8: u8, classes: bk.classes }); else if (!plain) plain = list[i];
+        if (bk) added.push({ name: list[i].name, u8: u8, classes: bk.classes, fmt: bk.fmt || '' }); else if (!plain) plain = list[i];
       }, function () {}).then(function () { return step(i + 1); });
     };
     var finish = function () {
@@ -285,24 +290,42 @@
       }
       added.forEach(function (a) {
         var old = state.books.filter(function (b) { return b.fileName === a.name; })[0], id = old ? old.id : Date.now().toString(36) + (++seq);
-        if (old) { old.classes = a.classes; old.dirty = false; inBook = { id: '', sc: null }; } else state.books.push({ id: id, fileName: a.name, classes: a.classes });
+        if (old) { old.classes = a.classes; old.fmt = a.fmt; old.dirty = false; inBook = { id: '', sc: null }; } else state.books.push({ id: id, fileName: a.name, classes: a.classes, fmt: a.fmt });
         bookPut(id, a.u8);
-        if (isBook() && state.cls.bookId === id) refreshBookClass();
       });
-      state.books.sort(function (x, y) { return x.classes[0].lop.localeCompare(y.classes[0].lop, 'vi', { numeric: true }); });
+      if (isBook()) { if (bookClass(state.cls)) refreshBookClass(); setTimeout(repend, 0); }      // lớp đang mở: cập nhật cột, và số báo danh lấy từ sổ điểm chung vừa nạp (với sổ vnEdu)
+      state.books.sort(function (x, y) { return (x.fmt === 'vnedu') - (y.fmt === 'vnedu') || x.classes[0].lop.localeCompare(y.classes[0].lop, 'vi', { numeric: true }); });
       persist(); renderAll();
       var n = 0; state.books.forEach(function (b) { n += b.classes.length; });
-      toast('Đã nạp ' + added.length + ' sổ điểm chung. App đang có ' + n + ' lớp: chọn lớp cần chấm ở bước 1.' + (plain ? ' File còn lại không phải sổ điểm chung nên chưa nạp.' : ''), 6000);
+      var vn = added.filter(function (a) { return a.fmt === 'vnedu'; }).length;
+      toast('Đã nạp ' + added.length + ' file sổ điểm' + (vn ? ' (' + vn + ' file vnEdu nhiều lớp)' : '') + '. App đang có ' + n + ' lớp, xếp theo khối: chọn khối rồi chọn lớp ở bước 1.' + (plain ? ' File còn lại không phải sổ điểm nhiều lớp nên chưa nạp.' : ''), 7000);
     };
     step(0);
   }
-  function refreshBookClass() {           // cập nhật danh sách cột (số ô đã có điểm) và học sinh của lớp đang mở từ dữ liệu sổ điểm chung
+  function nameKey(s) { return String(s || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  /* Học sinh của một lớp trong sổ, kèm số báo danh. Sổ vnEdu không có cột số báo danh: lấy từ sổ điểm chung đã nạp của đúng lớp đó, khớp theo họ tên
+     (chỉ khi tên đó là duy nhất ở cả hai danh sách). Trả về { list, src (có sổ điểm chung của lớp này), n (số em lấy được số báo danh) }. */
+  function kStudents(k, pi) {
+    var list = k.parts[pi || 0].students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; }), out = { list: list, src: false, n: 0, need: 0 };
+    if (list.some(function (s) { return !!s.sbd; })) return out;
+    out.need = list.length;
+    var srcK = null; (state.books || []).forEach(function (b) { if (b.fmt === 'vnedu') return; b.classes.forEach(function (o) { if (o !== k && o.lop.toUpperCase() === k.lop.toUpperCase() && o.parts[0].students.some(function (s) { return !!s.sbd; })) srcK = o; }); });
+    if (!srcK) return out;
+    out.src = true;
+    var map = {}, dup = {}, seen = {};
+    srcK.parts[0].students.forEach(function (s) { var q = nameKey(s.name); if (q in map) dup[q] = 1; map[q] = s.sbd; });
+    list.forEach(function (s) { var q = nameKey(s.name); seen[q] = (seen[q] || 0) + 1; });
+    list.forEach(function (s) { var q = nameKey(s.name); if (map[q] && !dup[q] && seen[q] === 1) { s.sbd = map[q]; out.n++; } });
+    return out;
+  }
+  function refreshBookClass() {           // cập nhật danh sách cột (số ô đã có điểm) và học sinh của lớp đang mở từ dữ liệu sổ điểm
     var k = bookClass(state.cls); if (!k) return;
     var cols = [];
-    k.parts.forEach(function (pt, pi) { pt.cols.forEach(function (o) { if (o.kind === 'tn' || o.kind === 'mot') cols.push({ id: pi + ':' + o.c, p: pi, c: o.c, label: o.name, group: o.group, kind: o.kind, tl: o.tl, filled: o.filled, hidden: false }); }); });
+    // kmon: tên dùng để lưu đáp án. Cột cuối kỳ (CK1) của sổ vnEdu dùng chung đáp án với cột môn đó trong sổ điểm chung; các cột khác có đáp án riêng.
+    k.parts.forEach(function (pt, pi) { pt.cols.forEach(function (o) { if (o.kind === 'tn' || o.kind === 'mot') cols.push({ id: pi + ':' + o.c, p: pi, c: o.c, label: o.name, group: o.group, kind: o.kind, tl: o.tl, filled: o.filled, hidden: false, kmon: o.short ? (/^ck/i.test(o.short) ? o.mon : o.name) : '' }); }); });
     state.cls.columns = cols;
-    var cc = colOf(), pi = cc ? cc.p : 0;
-    state.cls.students = k.parts[pi].students.map(function (st) { return { r: st.r, stt: st.stt, sbd: st.sbd, name: st.name }; });
+    var cc = colOf(), pi = cc ? cc.p : 0, ks = kStudents(k, pi);
+    state.cls.students = ks.list; state.cls.sbdInfo = ks.need ? { src: ks.src, n: ks.n, total: ks.need } : null;
   }
   // keep: mã các phiếu chờ xem lại cần giữ (phiếu mang số báo danh của lớp sắp mở)
   function wipeWork(keep) {
@@ -331,7 +354,30 @@
     if (changed) { persist(); renderScan(); }
   }
   // Tên khối của một file sổ điểm chung: lấy theo số đứng đầu tên lớp (8A → Khối 8)
-  function bookTitle(bk) { var m = /^\d+/.exec((bk && bk.classes && bk.classes[0] && bk.classes[0].lop) || ''); return m ? 'Khối ' + m[0] : String((bk && bk.fileName) || 'Sổ điểm').replace(/\.[^.]+$/, ''); }
+  function gradeOf(lop) { var m = /^\s*(\d{1,2})/.exec(lop || ''); return m ? m[1] : ''; }
+  function bookGrades(bk) { var o = []; ((bk && bk.classes) || []).forEach(function (k) { var g = gradeOf(k.lop); if (g && o.indexOf(g) < 0) o.push(g); }); return o.sort(function (a, b) { return a - b; }); }
+  function bookTitle(bk) {
+    var g = bookGrades(bk);
+    if (bk && bk.fmt === 'vnedu') return 'Sổ vnEdu' + (g.length ? ' khối ' + g.join(', ') : '');
+    return g.length ? 'Khối ' + g.join(', ') : String((bk && bk.fileName) || 'Sổ điểm').replace(/\.[^.]+$/, '');
+  }
+  function gradable(k) { return k.parts.some(function (pt) { return pt.cols.some(function (o) { return o.kind === 'tn' || o.kind === 'mot'; }); }); }
+  /* Các nhóm "khối" để chọn lớp: mỗi khối của mỗi file sổ điểm là một nhóm (file vnEdu nhiều lớp được tách riêng từng khối).
+     item(bk, k) trả về dòng của một lớp. Nhóm trùng tên khối (sổ điểm chung và sổ vnEdu cùng khối) thì kèm nhãn nguồn. */
+  function khoiGroups(item) {
+    var out = [], cnt = {};
+    (state.books || []).forEach(function (bk, bi) {
+      var gs = bookGrades(bk); if (!gs.length) gs = [''];
+      gs.forEach(function (g) {
+        var ks = bk.classes.filter(function (k) { return (gradeOf(k.lop) || '') === g && gradable(k); }); if (!ks.length) return;
+        var subs = []; ks.forEach(function (k) { k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && subs.indexOf(o.name) < 0) subs.push(o.name); }); }); });
+        out.push({ id: bk.id + '|' + g, bookId: bk.id, g: g, bi: bi + (bk.fmt === 'vnedu' ? 1000 : 0), title: g ? 'Khối ' + g : bookTitle(bk), tag: bk.fmt === 'vnedu' ? 'vnEdu' : 'sổ chung', subs: subs, list: ks.map(function (k) { return item(bk, k); }) });
+      });
+    });
+    out.sort(function (a, b) { return (a.g || 99) - (b.g || 99) || a.bi - b.bi; });
+    out.forEach(function (o) { cnt[o.title] = (cnt[o.title] || 0) + 1; }); out.forEach(function (o) { if (cnt[o.title] < 2) o.tag = ''; delete o.bi; });
+    return out;
+  }
   // Danh sách khối, rồi các lớp của khối đang chọn. groups: [{ id, title, list: [{ lop, sub, on, dis }] }]
   var uiKhoi = null, clsKhoi = null;
   function khoiList(box, groups, sel, onKhoi, onCls) {
@@ -340,7 +386,7 @@
     var cur = groups.filter(function (g) { return g.id === sel; })[0] || groups.filter(function (g) { return g.list.some(function (k) { return k.on; }); })[0] || groups[0];
     var top = el('div', { className: 'chips khoi', role: 'radiogroup', 'aria-label': 'Chọn khối' }); box.appendChild(top);
     groups.forEach(function (g) {
-      top.appendChild(el('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(g === cur), on: { click: function () { onKhoi(g.id); } } }, [el('b', { text: g.title }), el('small', { text: g.list.length + ' lớp' })]));
+      top.appendChild(el('button', { className: 'chip', type: 'button', role: 'radio', 'aria-checked': String(g === cur), on: { click: function () { onKhoi(g.id); } } }, [el('b', { text: g.title }), el('small', { text: (g.tag ? g.tag + ' · ' : '') + g.list.length + ' lớp' })]));
     });
     var row = el('div', { className: 'chips', role: 'group', 'aria-label': 'Các lớp của ' + cur.title }); box.appendChild(row);
     cur.list.forEach(function (k) {
@@ -350,8 +396,8 @@
   /* Đáp án lưu theo khối (file sổ điểm) và môn: state.keys[mã] = đáp án; state.keyFor = mã của đáp án đang dùng.
      Đổi sang khối hoặc môn khác: có đáp án đã lưu thì tự dùng; chưa có thì bỏ đáp án đang dùng (nó là của khối khác) để thầy cô nạp. */
   function keyId(bookId, label) { return bookId + '|' + label; }
-  function keyBase() { var c = state.cls; return !c || c.remote ? '' : (c.kind === 'chung' ? 'k:' + bookTitle(bookOf(c.bookId)) : ''); }      // sổ vnEdu từng lớp: đáp án giữ nguyên khi đổi file, không lưu riêng
-  function keyNow() { var c = colOf(), b = keyBase(); return b && c ? keyId(b, c.label) : ''; }
+  function keyBase() { var c = state.cls; return !c || c.remote ? '' : (c.kind === 'chung' ? 'k:' + (gradeOf(c.lop) ? 'Khối ' + gradeOf(c.lop) : bookTitle(bookOf(c.bookId))) : ''); }      // sổ vnEdu từng lớp: đáp án giữ nguyên khi đổi file, không lưu riêng
+  function keyNow() { var c = colOf(), b = keyBase(); return b && c ? keyId(b, c.kmon || c.label) : ''; }
   function rememberKey() {
     var id = keyNow(); if (!id || !state.key) return;
     state.key.pts = JSON.parse(JSON.stringify(state.pts));          // thang điểm đi kèm đáp án: đổi khối thì thang điểm đổi theo
@@ -392,18 +438,21 @@
     var b = bookOf(bookId); if (!b) return;
     var kc = b.classes.filter(function (k) { return k.lop === lop; })[0];
     var prev = isBook() && state.cls.bookId !== bookId ? bookOf(state.cls.bookId) : null;
+    var c00 = colOf(), keepK = c00 && c00.label === keepLabel ? (c00.kmon || c00.label) : (state.lastKmon && state.lastLabel === keepLabel ? state.lastKmon : keepLabel), key0 = keyNow();
     var warnPrev = function () { if (prev && prev.dirty && !quiet) toastAdd('File ' + bookTitle(prev) + ' có điểm chưa tải về máy: tải ở thẻ Thiết lập, bước 1.', 10000); };
     rememberKey();
     state.cls = { kind: 'chung', bookId: bookId, fileName: b.fileName, b64: null, lop: lop, isXls: false, columns: [], students: [] };
-    wipeWork(kc ? pendFor(kc.parts[0].students) : []); refreshBookClass();
-    var col = keepLabel ? state.cls.columns.filter(function (c) { return c.label === keepLabel; })[0] : null;
-    if (col) { state.col = colKey(col); state.lastLabel = col.label; refreshBookClass(); }
+    wipeWork(kc ? pendFor(kStudents(kc, 0).list) : []); refreshBookClass();
+    // giữ môn: đúng tên cột; không có thì cột cùng môn (ví dụ "Tin học" của sổ điểm chung ứng với "Tin học · CK1" của sổ vnEdu)
+    var col = keepLabel ? (state.cls.columns.filter(function (c) { return c.label === keepLabel; })[0] || state.cls.columns.filter(function (c) { return (c.kmon || c.label) === keepK; })[0]) : null;
+    if (col) { state.col = colKey(col); state.lastLabel = col.label; state.lastKmon = col.kmon || col.label; refreshBookClass(); }
+    sameBook = !!col && !!key0 && key0 === keyNow();      // từ đây: "cùng khối, cùng môn" tức là cùng một đáp án (một file vnEdu có thể chứa nhiều khối)
     if (col) { if (!sameBook && !state.keyFor && state.key) state.keyFor = 'khối trước'; useSavedKey(); }      // khối khác: dùng đáp án đã lưu của khối đó, chưa có thì phải nạp
     else if (prev && state.keyFor && state.keys && state.keys[state.keyFor]) { state.key = null; state.keyFor = null; }      // sang khối khác mà lớp mới không có môn đang chọn: không để đáp án của khối trước hiện như đang dùng (nó vẫn được lưu theo khối của nó)
     persist(); renderAll(); repend();
     if (!col || quiet) return warnPrev();
     if (stay) {
-      toastAdd('Lớp ' + lop + ' · ' + col.label + ': ' + (state.key ? (sameBook ? 'đáp án giữ nguyên.' : 'dùng đáp án đã lưu của ' + bookTitle(b) + (state.key.fileName ? ' (file ' + state.key.fileName + ').' : '.')) : bookTitle(b) + ' chưa có đáp án đã lưu cho môn này, thầy cô nạp đáp án ở bước 3.'), 7000);
+      toastAdd('Lớp ' + lop + ' · ' + col.label + ': ' + (state.key ? (sameBook ? 'đáp án giữ nguyên.' : 'dùng đáp án đã lưu của ' + keyTitle(keyNow()) + (state.key.fileName ? ' (file ' + state.key.fileName + ').' : '.')) : keyTitle(keyNow()) + ' chưa có đáp án đã lưu, thầy cô nạp đáp án ở bước 3.'), 7000);
       return warnPrev();
     }
     if (state.key) { setTab('scan'); toast('Đang chấm lớp ' + lop + ' · ' + col.label + (sameBook ? '. Đáp án giữ nguyên.' : '. Dùng lại đáp án đã nạp cho khối này.'), 5000); }
@@ -416,7 +465,7 @@
     var n = localCount() + (state.pend ? state.pend.length : 0);
     var pc = pendingClears(), pcTxt = pc ? ' Điểm đã ghi trong sổ của ' + pc + ' em không còn bài sẽ được xoá khỏi sổ.' : '';
     if (!localCount() && !(state.pend || []).length && !pc) return openClass(bookId, lop, keepLabel, sameBook, false, stay);
-    var bk0 = bookOf(bookId), kc0 = bk0 && bk0.classes.filter(function (k) { return k.lop === lop; })[0], kp = kc0 ? pendFor(kc0.parts[0].students).length : 0, drop = state.pend.length - kp;
+    var bk0 = bookOf(bookId), kc0 = bk0 && bk0.classes.filter(function (k) { return k.lop === lop; })[0], kp = kc0 ? pendFor(kStudents(kc0, 0).list).length : 0, drop = state.pend.length - kp;
     var cur0 = state.cls, keepSc = isBook() && colOf() && (localCount() || pc), pd = pcTxt + (kp ? ' ' + kp + ' phiếu chờ mang số báo danh lớp ' + lop + ' sẽ được chấm theo lớp ' + lop + '.' : '') + (drop ? ' ' + drop + ' phiếu chờ xem lại khác sẽ bị bỏ.' : ''), msg = keepSc
       ? 'Đổi sang lớp ' + lop + '? Điểm lớp ' + cur0.lop + ' (' + localCount() + ' bài) sẽ được ghi vào file sổ điểm giữ trong app, ảnh các bài được cất vào mục "Ảnh đã lưu trong app" ở thẻ Bảng điểm.' + pd
       : 'Đổi sang lớp ' + lop + ' sẽ xoá kết quả đang chấm' + (cur0 && cur0.lop ? ' của lớp ' + cur0.lop : '') + ' (ảnh các bài vẫn được cất trong app). Thầy cô đã lưu file điểm chưa?' + pd;
@@ -428,20 +477,16 @@
     });
   }
   // Bảng chọn lớp để chấm tiếp (mở từ thẻ Chấm bài, Bảng điểm). Trên máy chụp đang ghép: danh sách lớp do máy tính gửi sang, chọn lớp là nhờ máy tính đổi.
-  // Các môn chấm được (cột TN hoặc cột một điểm) của một file sổ điểm chung, theo thứ tự xuất hiện
-  function bookSubjects(bk) { var out = []; (bk.classes || []).forEach(function (k) { k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && out.indexOf(o.name) < 0) out.push(o.name); }); }); }); return out; }
   var clsMon = null;                    // môn đang chọn trong bảng chuyển lớp
   function clsOpen() { clsKhoi = null; clsMon = null; clsRender(true); }
   function clsRender(first) {
     var rm = state.remote, box = $('clsList'), c = state.cls, col = colOf(), groups = [];
     var lopNow = rm ? rm.lop : (c && c.kind === 'chung' ? c.lop : ''), monNow = rm ? rm.col : (col ? col.label : '');
-    if (rm) { var seen = {}; (rm.classes || []).forEach(function (k) { if (!seen[k.b]) { seen[k.b] = { id: k.b, title: k.g || 'Khối', subs: (rm.subjects && rm.subjects[k.b]) || [], list: [] }; groups.push(seen[k.b]); } seen[k.b].list.push({ lop: k.lop, n: k.n, done: k.done, on: k.b === rm.book && k.lop === rm.lop }); }); }
-    else (state.books || []).forEach(function (bk) {
-      groups.push({ id: bk.id, title: bookTitle(bk), subs: bookSubjects(bk), list: bk.classes.map(function (k) {
-        var done = 0, on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop);
-        if (col && c && c.kind === 'chung') k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
-        return { lop: k.lop, n: k.parts[0].students.length, done: done, on: on };
-      }) });
+    if (rm) { var seen = {}; (rm.classes || []).forEach(function (k) { var gid = k.b + '|' + gradeOf(k.lop); if (!seen[gid]) { seen[gid] = { id: gid, title: k.g || 'Khối', tag: k.t || '', subs: (rm.subjects && rm.subjects[gid]) || [], list: [] }; groups.push(seen[gid]); } seen[gid].list.push({ lop: k.lop, n: k.n, done: k.done, on: k.b === rm.book && k.lop === rm.lop }); }); }
+    else groups = khoiGroups(function (bk, k) {
+      var done = 0, on = !!(c && c.kind === 'chung' && c.bookId === bk.id && c.lop === k.lop);
+      if (col && c && c.kind === 'chung') k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
+      return { lop: k.lop, n: k.parts[0].students.length, done: done, on: on };
     });
     if (!groups.length) {
       if (rm) return toast('Máy tính chưa gửi danh sách lớp. Máy tính cần nạp file "Sổ điểm chung" (nhiều lớp) thì điện thoại mới chuyển lớp được.', 7000);
@@ -460,8 +505,8 @@
     }
     var other = !!mon && mon !== monNow;      // đang chọn môn khác môn đang chấm: bấm cả vào lớp đang chấm cũng được (đổi môn)
     groups.forEach(function (g) { g.list = g.list.map(function (k) { return { lop: k.lop, sub: k.on ? (other ? 'đổi môn' : 'đang chấm') : (!other && k.done ? k.done + ' điểm' : k.n + ' HS'), on: k.on, dis: k.on && !other }; }); });
-    khoiList(box, groups.map(function (g) { return { id: g.id, title: g.title, list: g.list }; }), cur.id, function (id) { clsKhoi = id; clsRender(false); }, function (id, lop) {
-      $('clsPanel').hidden = true;
+    khoiList(box, groups.map(function (g) { return { id: g.id, title: g.title, tag: g.tag, list: g.list }; }), cur.id, function (id) { clsKhoi = id; clsRender(false); }, function (gid, lop) {
+      $('clsPanel').hidden = true; var id = gid.split('|')[0];
       if (rm) return remotePick(id, lop, mon);
       if (isBook() && c.bookId === id && c.lop === lop) {        // cùng lớp, đổi môn
         var nc = c.columns.filter(function (x) { return x.label === mon; })[0];
@@ -508,7 +553,7 @@
   function pickCol(col, then) {
     var go = function () { go1(); if (then) then(); };
     var go1 = function () {
-      rememberKey(); state.col = colKey(col); if (isBook()) { state.lastLabel = col.label; refreshBookClass(); }
+      rememberKey(); state.col = colKey(col); if (isBook()) { state.lastLabel = col.label; state.lastKmon = col.kmon || col.label; refreshBookClass(); }
       var r = useSavedKey(), id = keyNow(); rememberKey(); persist(); renderAll(); repend();
       if (r === 'used') toastAdd('Dùng đáp án đã lưu của ' + keyTitle(id) + '.', 6000);
       else if (r === 'none') toastAdd(keyTitle(id) + ' chưa có đáp án đã lưu: thầy cô nạp file đáp án ở bước 3.', 8000);
@@ -532,12 +577,12 @@
       var r = state.results[st.stt], g = r ? grade(r) : null, ti = state.tlImp && state.tlImp.map[st.stt], was = w[st.stt] || {};
       var tl = r && r.tl !== null && r.tl !== undefined ? r.tl : (ti ? ti.v : null);
       if (col.tl !== null) {
-        if (g) out.push({ path: pt.path, r: st.r, c: col.c, v: round2(g.tn), stt: st.stt, k: 'tn' });
-        else if (was.tn) out.push({ path: pt.path, r: st.r, c: col.c, v: null, stt: st.stt, k: 'tn' });
-        if (tl !== null) out.push({ path: pt.path, r: st.r, c: col.tl, v: tl, stt: st.stt, k: 'tl' });
-        else if (was.tl) out.push({ path: pt.path, r: st.r, c: col.tl, v: null, stt: st.stt, k: 'tl' });
-      } else if (g) out.push({ path: pt.path, r: st.r, c: col.c, v: total(r), stt: st.stt, k: 'tn' });
-      else if (was.tn) out.push({ path: pt.path, r: st.r, c: col.c, v: null, stt: st.stt, k: 'tn' });
+        if (g) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.c, v: round2(g.tn), stt: st.stt, k: 'tn' });
+        else if (was.tn) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.c, v: null, stt: st.stt, k: 'tn' });
+        if (tl !== null) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.tl, v: tl, stt: st.stt, k: 'tl' });
+        else if (was.tl) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.tl, v: null, stt: st.stt, k: 'tl' });
+      } else if (g) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.c, v: total(r), stt: st.stt, k: 'tn' });
+      else if (was.tn) out.push({ path: pt.path, sheet: pt.si, r: st.r, c: col.c, v: null, stt: st.stt, k: 'tn' });
     });
     return out;
   }
@@ -560,7 +605,7 @@
     var col = colOf(), k = bookClass(state.cls), pt = k.parts[col.p], st = pt.students.filter(function (x) { return x.stt === s.stt; })[0], id = state.cls.bookId; if (!st) return;
     bookGet(id).then(function (u8) {
       if (!u8) throw new Error('App không còn giữ file ' + state.cls.fileName + '.');
-      var out = XlsTool.patchXlsx(u8, [{ path: pt.path, r: st.r, c: col.c, v: null }]), fresh = XlsTool.readBook(out, true), b = bookOf(id);
+      var out = XlsTool.patchBook(u8, [{ path: pt.path, sheet: pt.si, r: st.r, c: col.c, v: null }]), fresh = XlsTool.readBook(out, true), b = bookOf(id);
       if (!fresh) throw new Error('File sau khi sửa không đọc lại được.');
       var m = splitScores(fresh), got = ((m[state.cls.lop + '|' + col.p] || {})[st.stt] || {})[col.c];
       if (got !== undefined && got !== null && got !== '') throw new Error('Đọc lại file thấy ô vẫn còn điểm.');
@@ -574,7 +619,7 @@
     return bookGet(id).then(function (u8) {
       if (!u8) throw new Error('App không còn giữ file ' + state.cls.fileName + '. Hãy nạp lại file này rồi lưu.');
       if (!edits.length) return u8;
-      var out = XlsTool.patchXlsx(u8, edits), fresh = XlsTool.readBook(out, true), b = bookOf(id);
+      var out = XlsTool.patchBook(u8, edits), fresh = XlsTool.readBook(out, true), b = bookOf(id);
       if (!fresh) throw new Error('File sau khi ghi không đọc lại được. File trong app được giữ nguyên.');
       // đọc lại file vừa ghi: từng ô phải đúng điểm vừa ghi thì mới thay file đang giữ
       var m = splitScores(fresh), sc = m[lopKey] || {}, bad = edits.filter(function (e) {
@@ -1817,18 +1862,18 @@
     return out;
   }
   function sidNow() { return state.cls ? state.cls.fileName + '|' + (state.cls.lop || '') + '|' + state.col + '|' + state.cls.students.length : ''; }
-  function catalog() {                   // danh mục lớp trong các sổ điểm chung (không kèm họ tên), để máy chụp chọn lớp chấm tiếp
+  function catalog() {                   // danh mục lớp trong các sổ điểm đã nạp (không kèm họ tên), xếp theo khối, để máy chụp chọn lớp chấm tiếp
     var col = colOf(), out = [];
-    if (isBook()) (state.books || []).forEach(function (b) { b.classes.forEach(function (k) {
+    if (isBook()) khoiGroups(function (bk, k) {
       var done = 0; if (col) k.parts.forEach(function (pt) { pt.cols.forEach(function (o) { if ((o.kind === 'tn' || o.kind === 'mot') && o.name === col.label) done = o.filled; }); });
-      out.push({ b: b.id, g: bookTitle(b), lop: k.lop, n: k.parts[0].students.length, done: done });
-    }); });
+      return { b: bk.id, lop: k.lop, n: k.parts[0].students.length, done: done };
+    }).forEach(function (g) { g.list.forEach(function (k) { k.g = g.title; k.t = g.tag; out.push(k); }); });
     return out;
   }
-  function subjCat() { var o = {}; if (isBook()) (state.books || []).forEach(function (b) { o[b.id] = bookSubjects(b); }); return o; }      // các môn chấm được của từng sổ điểm, để máy chụp chọn môn
+  function subjCat() { var o = {}; if (isBook()) khoiGroups(function () { return 0; }).forEach(function (g) { o[g.id] = g.subs; }); return o; }      // các môn chấm được của từng khối trong từng sổ điểm, để máy chụp chọn môn
   function cleanSubj(o) {
     var out = {}; if (!o || typeof o !== 'object') return out;
-    Object.keys(o).slice(0, 12).forEach(function (k) { if (Array.isArray(o[k])) out[String(k).slice(0, 24)] = o[k].slice(0, 40).map(function (x) { return String(x).slice(0, 40); }).filter(Boolean); });
+    Object.keys(o).slice(0, 24).forEach(function (k) { if (Array.isArray(o[k])) out[String(k).slice(0, 30)] = o[k].slice(0, 40).map(function (x) { return String(x).slice(0, 40); }).filter(Boolean); });
     return out;
   }
   function cleanKey(k) {                 // đáp án do máy chụp gửi sang: chỉ nhận đúng dạng
@@ -2014,7 +2059,7 @@
       state.remote = null; persist(); renderAll(); toast('Máy tính đã từ chối ghép.', 5000);
     }
   }
-  function cleanCat(a) { return (Array.isArray(a) ? a : []).slice(0, 80).map(function (k) { return { b: String(k && k.b || '').slice(0, 24), g: String(k && k.g || '').slice(0, 24), lop: String(k && k.lop || '').slice(0, 12), n: (k && k.n) | 0, done: (k && k.done) | 0 }; }).filter(function (k) { return k.b && k.lop; }); }
+  function cleanCat(a) { return (Array.isArray(a) ? a : []).slice(0, 120).map(function (k) { return { b: String(k && k.b || '').slice(0, 24), g: String(k && k.g || '').slice(0, 24), t: String(k && k.t || '').slice(0, 12), lop: String(k && k.lop || '').slice(0, 12), n: (k && k.n) | 0, done: (k && k.done) | 0 }; }).filter(function (k) { return k.b && k.lop; }); }
   function linkSend(m) { if (state.remote && link.status === 'on' && link.conn && link.conn.open) { try { link.conn.send(m); } catch (e) {} } }
   function linkFlush() {                // gửi các bài chưa gửi (kèm ảnh phiếu) về máy nạp dữ liệu
     if (!state.remote) return;

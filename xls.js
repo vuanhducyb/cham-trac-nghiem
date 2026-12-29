@@ -14,7 +14,11 @@
   /* ---------- đọc sổ điểm ---------- */
 
   function readGradebook(u8) {
-    var wb = XLSX.read(u8, { type: 'array', cellStyles: true }), name = wb.SheetNames[0], ws = wb.Sheets[name];
+    var wb = XLSX.read(u8, { type: 'array', cellStyles: true }), name = wb.SheetNames[0], g = vnSheet(wb.Sheets[name], name, true);
+    g.isXls = isCFB(u8); return g;
+  }
+  // Một trang tính "Bảng điểm chi tiết" của vnEdu (một lớp, một môn). strict: không đúng dạng thì báo lỗi; không strict thì trả về null.
+  function vnSheet(ws, name, strict) {
     var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true });
     var colInfo = ws['!cols'] || [];
     var merges = ws['!merges'] || [], hr = -1, cStt = -1, cName = -1, cCode = -1, cDob = -1, r, c;
@@ -23,7 +27,7 @@
       for (c = 0; c < row.length; c++) { var t = fold(row[c]); if (t === 'stt') a = c; if (t.indexOf('họ và tên') === 0 || t === 'họ tên') b = c; }
       if (a >= 0 && b >= 0) { hr = r; cStt = a; cName = b; }
     }
-    if (hr < 0) throw new Error('Không tìm thấy dòng tiêu đề có "STT" và "Họ và tên". Hãy dùng file sổ điểm chi tiết tải từ vnEdu.');
+    if (hr < 0) { if (!strict) return null; throw new Error('Không tìm thấy dòng tiêu đề có "STT" và "Họ và tên". Hãy dùng file sổ điểm chi tiết tải từ vnEdu.'); }
     var head = rows[hr] || [], sub = rows[hr + 1] || [];
     for (c = 0; c < head.length; c++) { var h = fold(head[c]); if (h.indexOf('mã học sinh') === 0) cCode = c; if (h.indexOf('ngày sinh') === 0) cDob = c; }
     // cột "Họ và tên" gộp 2 cột (họ đệm + tên)
@@ -55,11 +59,38 @@
       cols.forEach(function (k) { var v = rw[k.c]; if (v !== null && v !== '') sc[k.c] = v; });
       students.push({ r: r, stt: stt, name: nm.join(' '), code: cCode >= 0 && rw[cCode] != null ? String(rw[cCode]) : '', dob: cDob >= 0 ? norm(rw[cDob]) : '', scores: sc });
     }
-    if (!students.length) throw new Error('Không đọc được học sinh nào trong file.');
+    if (!students.length) { if (!strict) return null; throw new Error('Không đọc được học sinh nào trong file.'); }
     cols.forEach(function (k) { k.filled = students.filter(function (s) { return k.c in s.scores; }).length; });
-    var titles = [], lop = '';
-    for (r = 0; r < hr; r++) { var t0 = norm((rows[r] || [])[0]); if (t0) { titles.push(t0); var m = /Lớp\s+([0-9A-Za-zÀ-ỹ]+)/.exec(t0); if (m) lop = m[1]; } }
-    return { sheet: name, titles: titles, lop: lop, students: students, columns: cols, isXls: isCFB(u8) };
+    var titles = [], lop = '', mon = '';
+    for (r = 0; r < hr; r++) {
+      var t0 = norm((rows[r] || [])[0]); if (!t0) continue;
+      titles.push(t0); var m = /Lớp\s+([0-9A-Za-zÀ-ỹ]+)/.exec(t0); if (m) lop = m[1];
+      var mm = /MÔN\s+(.+?)\s*-\s*HỌC KỲ/i.exec(t0); if (mm) mon = mm[1];
+    }
+    if (mon) mon = mon.charAt(0).toUpperCase() + mon.slice(1).toLowerCase();
+    return { sheet: name, titles: titles, lop: lop, mon: mon, students: students, columns: cols };
+  }
+  /* File vnEdu "Sổ điểm các môn tôi dạy" (.xls): mỗi trang tính là một lớp của một môn. Trả về cùng dạng với sổ điểm chung:
+     classes[{ lop, parts[{ si (thứ tự trang tính), sheet, mon, cols[{ c, name, kind, tl, filled, mon, short }], students[{ r, stt, sbd, name }] }] }].
+     Cột điểm số (TX1…, GK1, CK1) được chấm như cột một điểm ('mot'); môn đánh giá bằng nhận xét (Đ/CĐ) không chấm bằng phiếu nên để 'khac'. */
+  function readVnBook(u8, withScores) {
+    if (!isCFB(u8)) return null;
+    var wb = XLSX.read(u8, { type: 'array', cellStyles: true }), classes = [], byLop = {};
+    if (wb.SheetNames.length < 2) return null;
+    wb.SheetNames.forEach(function (name, si) {
+      var g = vnSheet(wb.Sheets[name], name, false); if (!g || !g.lop || !g.columns.length) return;
+      var mon = g.mon || norm(name), byText = false;
+      g.students.forEach(function (st) { Object.keys(st.scores).forEach(function (c) { var v = st.scores[c]; if (typeof v === 'string' && !/^[\d.,\s]+$/.test(v)) byText = true; }); });
+      if (/trải nghiệm|thể chất|nghệ thuật|âm nhạc|mĩ thuật|mỹ thuật|địa phương/.test(mon.toLowerCase())) byText = true;
+      var part = { si: si, sheet: name, mon: mon, path: null,
+        cols: g.columns.map(function (k) { return { c: k.c, name: mon + ' · ' + k.label, group: mon, kind: byText ? 'khac' : 'mot', tl: null, filled: k.filled, mon: mon, short: k.label }; }),
+        students: g.students.map(function (st) { return { r: st.r, stt: st.stt, sbd: '', name: st.name, dob: st.dob || '' }; }) };
+      if (withScores) { part.sc = {}; g.students.forEach(function (st) { part.sc[st.stt] = st.scores; }); }
+      var key = g.lop.toUpperCase();
+      if (!byLop[key]) { byLop[key] = { lop: g.lop, parts: [] }; classes.push(byLop[key]); }
+      byLop[key].parts.push(part);
+    });
+    return classes.length ? { classes: classes, fmt: 'vnedu' } : null;
   }
 
   /* ---------- đọc đáp án BTPRO ---------- */
@@ -196,7 +227,14 @@
   function same(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
 
   // edits: [{r, c, v}] với v là số, hoặc null để xoá điểm (ô trống). Trả về Uint8Array của file mới.
+  // edits có thể kèm sheet (thứ tự trang tính, mặc định 0); mỗi trang tính được sửa trong một lượt
   function patchXls(u8, edits) {
+    var by = {}, order = [];
+    edits.forEach(function (e) { var k = e.sheet | 0; if (!by[k]) { by[k] = []; order.push(k); } by[k].push(e); });
+    order.forEach(function (k) { u8 = patchXls1(u8, by[k], k); });
+    return u8;
+  }
+  function patchXls1(u8, edits, sheetIdx) {
     var cfb = XLSX.CFB.read(u8, { type: 'array' });
     var ent = XLSX.CFB.find(cfb, 'Workbook') || XLSX.CFB.find(cfb, 'Book');
     if (!ent) throw new Error('File không phải sổ tính Excel 97-2003.');
@@ -207,7 +245,8 @@
     var bounds = [], byOff = {};
     for (i = 0; i < recs.length; i++) { byOff[recs[i].off] = recs[i]; if (recs[i].id === BOUNDSHEET) bounds.push(recs[i]); }
     if (!bounds.length) throw new Error('File không có trang tính.');
-    var bof = byOff[u32(bounds[0].data, 0)];
+    if (!bounds[sheetIdx]) throw new Error('File không có trang tính thứ ' + (sheetIdx + 1) + '.');
+    var bof = byOff[u32(bounds[sheetIdx].data, 0)];
     if (!bof || bof.id !== BOF) throw new Error('File .xls bị lỗi cấu trúc.');
     function sheetRange() { var s = recs.indexOf(bof), e = s, depth = 0; for (; e < recs.length; e++) { if (recs[e].id === BOF) depth++; if (recs[e].id === EOF && --depth === 0) break; } return [s, e]; }
 
@@ -216,6 +255,17 @@
     if (chk) chk.forEach(function (x) { if (!same(x.bytes, recs[x.i].data)) canRebuild = false; });
     var hasIndex = false; for (i = rg[0]; i <= rg[1]; i++) if (recs[i].id === INDEX || recs[i].id === DBCELL) hasIndex = true;
     if (hasIndex && !canRebuild) throw new Error('Cấu trúc file .xls này chưa được hỗ trợ để ghi trực tiếp.');
+    // các trang tính khác sẽ bị dời vị trí khi trang này đổi kích thước: bảng chỉ mục của chúng cũng phải dựng lại được đúng như file gốc
+    if (bounds.length > 1) bounds.forEach(function (bd) {
+      var b2 = byOff[u32(bd.data, 0)]; if (!b2 || b2.id !== BOF) throw new Error('File .xls bị lỗi cấu trúc.');
+      if (b2 === bof) return;
+      var s2 = recs.indexOf(b2), e2 = s2, dp = 0, has = false, j;
+      for (; e2 < recs.length; e2++) { if (recs[e2].id === BOF) dp++; if (recs[e2].id === EOF && --dp === 0) break; }
+      for (j = s2; j <= e2; j++) if (recs[j].id === INDEX || recs[j].id === DBCELL) has = true;
+      if (!has) return;
+      var c2 = rebuildIndex(recs, s2, e2, pos0), ok2 = !!c2; if (c2) c2.forEach(function (x) { if (!same(x.bytes, recs[x.i].data)) ok2 = false; });
+      if (!ok2) throw new Error('Cấu trúc file .xls này (nhiều trang tính) chưa được hỗ trợ để ghi trực tiếp.');
+    });
 
     function xfOfColumn(c, nearRow) {         // định dạng của ô cùng cột ở dòng gần nhất
       var best = 15, bd = 1e9, r = sheetRange();
@@ -523,6 +573,9 @@
   }
   // Ghi điểm vào file .xlsx gốc: chỉ XML của các sheet có ô đổi được viết lại, mọi phần khác của file được chép nguyên từng byte.
   // edits: [{path, r, c, v}] với path là đường dẫn XML của sheet (lấy từ readBook).
+  // Ghi vào file sổ điểm nhiều lớp: .xlsx (sổ điểm chung) theo path của trang tính; .xls (vnEdu các môn tôi dạy) theo thứ tự trang tính
+  function patchBook(u8, edits) { return isZip(u8) ? patchXlsx(u8, edits) : patchXls(u8, edits); }
+  function anyBook(u8, withScores) { return isZip(u8) ? readBook(u8, withScores) : readVnBook(u8, withScores); }
   function patchXlsx(u8, edits) {
     var cfb = XLSX.CFB.read(u8, { type: 'array' }), bySheet = {}, fresh = {}, enc = new TextEncoder();
     edits.forEach(function (e) { (bySheet[e.path] = bySheet[e.path] || []).push(e); });
@@ -551,5 +604,5 @@
     return out;
   }
 
-  return { readGradebook: readGradebook, readKey: readKey, writeScores: writeScores, zipStore: zipStore, isCFB: isCFB, readBook: readBook, patchXlsx: patchXlsx };
+  return { readGradebook: readGradebook, readKey: readKey, writeScores: writeScores, zipStore: zipStore, isCFB: isCFB, readBook: anyBook, readVnBook: readVnBook, patchBook: patchBook, patchXlsx: patchXlsx };
 });

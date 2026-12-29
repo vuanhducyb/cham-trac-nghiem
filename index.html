@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_022">
+<meta name="ctn-ver" content="v_023">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -99,12 +99,13 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <div id="bookFiles" hidden></div>
     <label class="btn" for="fCls" id="btnCls">Chọn file sổ điểm</label>
     <input class="vh" type="file" id="fCls" multiple accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-    <button class="btn danger" type="button" id="btnBooksClear" hidden>Xoá các sổ điểm chung khỏi app</button>
+    <button class="btn danger" type="button" id="btnBooksClear" hidden>Xoá các sổ điểm khỏi app</button>
   </div>
   <div class="step" id="st2">
     <header><span class="no">2</span><h2>Cột điểm cần chấm</h2></header>
     <p class="note" id="st2note">Nạp sổ điểm xong, các cột điểm của file sẽ hiện ở đây.</p>
     <div class="chips" id="cols" role="radiogroup" aria-label="Cột điểm"></div>
+    <p class="note" id="sbdNote" hidden></p>
     <div class="alert" id="colWarn" hidden></div>
   </div>
   <div class="step" id="st3">
@@ -439,11 +440,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=71885ab8"></script>
-<script src="peerjs.min.js?v=71885ab8"></script>
-<script src="qrcode.js?v=71885ab8"></script>
-<script src="omr.js?v=71885ab8"></script>
-<script src="xls.js?v=71885ab8"></script>
-<script src="app.js?v=71885ab8"></script>
+<script src="xlsx.full.min.js?v=29430b88"></script>
+<script src="peerjs.min.js?v=29430b88"></script>
+<script src="qrcode.js?v=29430b88"></script>
+<script src="omr.js?v=29430b88"></script>
+<script src="xls.js?v=29430b88"></script>
+<script src="app.js?v=29430b88"></script>
 </body>
 </html>
