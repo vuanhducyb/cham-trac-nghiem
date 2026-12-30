@@ -1172,9 +1172,9 @@
     var l1 = (st ? st.stt + '. ' + st.name : 'CHƯA RÕ HỌC SINH') + (res.sbd ? (sbdBad ? ' · SBD TÔ SAI: ' + res.sbd + ' (đúng là ' + st.sbd + ')' : st ? ' · SBD ' + res.sbd : ' · SBD tô: ' + res.sbd) : '') + (no ? ' · bài số ' + no : '');
     var l2 = 'Mã đề ' + (madeOf(res) || '?') + (g ? ' · Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · Phần I: ' + g.n1 + '/' + key.n1 + (key.n2 ? ' · Phần II: ' + g.n2 + ' ý đúng' : '') + (key.n3 ? ' · Phần III: ' + g.n3 + '/' + key.n3 : '') : ' · chưa có đáp án của mã đề này');
     var x = 12 * k, y = 2 * k, w = (T.W - 24) * k, h = 36 * k;       // nằm gọn ở lề trên, không đè lên tên phiếu
-    cx.fillStyle = '#ffffff'; cx.fillRect(x, y, w, h); cx.lineWidth = Math.max(2, 1.2 * k); cx.strokeStyle = '#c1121f'; cx.strokeRect(x, y, w, h);
+    cx.fillStyle = '#fff59d'; cx.fillRect(x, y, w, h); cx.lineWidth = Math.max(2, 1.2 * k); cx.strokeStyle = '#c1121f'; cx.strokeRect(x, y, w, h);
     cx.textBaseline = 'middle'; cx.textAlign = 'left';
-    cx.fillStyle = (sbdBad || !st) ? '#c1121f' : '#111827'; cx.font = '700 ' + Math.round(12.5 * k) + 'px sans-serif'; cx.fillText(l1, x + 8 * k, y + 10.5 * k, w - 16 * k);
+    cx.fillStyle = (sbdBad || !st) ? '#c1121f' : '#0b2a8a'; cx.font = '800 ' + Math.round(13 * k) + 'px sans-serif'; cx.fillText(l1, x + 8 * k, y + 10.5 * k, w - 16 * k);
     cx.fillStyle = '#c1121f'; cx.font = '700 ' + Math.round(12.5 * k) + 'px sans-serif'; cx.fillText(l2, x + 8 * k, y + 25.5 * k, w - 16 * k);
   }
   /* Mã đề có vấn đề (tô sai mã không có trong đáp án, tô thiếu, tô mờ hoặc tô hai số, hoặc thầy cô đã phải chọn lại mã đề khi xem lại):
@@ -1213,10 +1213,25 @@
       cx.fillStyle = color || RED; cx.fillText(txt, cxm, y * k);
     };
     cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    var stn = student(res.stt); if (stn) put(stn.name, 147, 10, '700', '#1e3a8a');      // tên học sinh, chữ xanh đậm, tự co cho vừa ô
-    put(fmt(g.tn), tl === null ? 192 : 183, 54, '800');
-    put('trắc nghiệm' + (m === null ? '' : ' / ' + fmt(m)), tl === null ? 228 : 213, 11, '700');
-    if (tl !== null) put('TL ' + fmt(Number(tl)) + ' · Tổng ' + fmt(total(res)), 238, 13, '800');
+    // Tên học sinh: chữ xanh đậm trên dải nền vàng ở đầu ô ĐIỂM cho nổi, tên dài thì xuống hai dòng.
+    var stn = student(res.stt), two = false;
+    if (stn) {
+      var FONT = function (sz) { return '800 ' + Math.round(sz * k) + 'px Arial, Helvetica, sans-serif'; }, words = stn.name.split(' '), lines = [stn.name], size = 14;
+      cx.font = FONT(size);
+      if (cx.measureText(stn.name).width > wmax && words.length > 2) { var cut = Math.ceil(words.length / 2); lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')]; size = 13; two = true; }
+      var lh = size + 2, top = SCORE_BOX.y0 + 1, hgt = lines.length * lh + 3;
+      cx.fillStyle = '#ffe600'; cx.fillRect((SCORE_BOX.x0 - 1) * k, top * k, (SCORE_BOX.x1 - SCORE_BOX.x0 + 2) * k, hgt * k);
+      lines.forEach(function (t, i) {
+        var sz = size; cx.font = FONT(sz); var w = cx.measureText(t).width; if (w > wmax) { sz = sz * wmax / w; cx.font = FONT(sz); }
+        cx.fillStyle = '#0b2a8a'; cx.fillText(t, cxm, (top + 1.5 + lh * (i + 0.5)) * k);
+      });
+    }
+    if (tl === null) { put(fmt(g.tn), two ? 198 : 193, 54, '800'); put('trắc nghiệm' + (m === null ? '' : ' / ' + fmt(m)), two ? 234 : 229, 11, '700'); }
+    else {
+      put(fmt(g.tn), two ? 193 : 186, two ? 42 : 50, '800');
+      put('trắc nghiệm' + (m === null ? '' : ' / ' + fmt(m)), two ? 220 : 217, 10, '700');
+      put('TL ' + fmt(Number(tl)) + ' · Tổng ' + fmt(total(res)), 240, 13, '800');
+    }
     cx.restore();
   }
   // Vẽ ảnh phiếu đã đánh dấu: vòng xanh = tô đúng, vòng đỏ = tô sai, chấm xanh = đáp án đúng, ô cam = bỏ trống; kèm dòng ghi điểm.
