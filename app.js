@@ -978,7 +978,8 @@
     var still = $('liveStill');
     live.stillOff = 0;
     drawShot(still, url, res, 0, n, liveDoubt(res)).then(function () { if (live.on && live.card && live.card.n === n && live.stillOff !== n) still.hidden = false; }).catch(function () {});
-    live.thumbs.push({ n: n, url: url, res: res }); live.thumbs = live.thumbs.slice(-4);
+    var shot = { n: n, url: url, res: res }; if (!live.shots) live.shots = []; live.shots.push(shot);      // mọi bài của lượt quét, để lùi / tiến khi xem ảnh lớn
+    live.thumbs.push(shot); live.thumbs = live.thumbs.slice(-4);
     var box = $('liveThumbs'); box.textContent = '';
     live.thumbs.forEach(function (t) {
       var cv = el('canvas', { width: 150, height: 212 }); drawShot(cv, t.url, t.res, 150).catch(function () {});
@@ -1040,13 +1041,42 @@
     if (agree < Math.max(4, na / 2)) return false;
     return db === da ? conflict <= 3 : (conflict === 0 && nb <= na);
   }
-  function liveZoom(t) { drawShot($('zoomCv'), t.url, t.res, 0, t.n, liveDoubt(t.res) && !(t.res.stt !== null && state.results[t.res.stt] === t.res)).then(function () { $('zoom').hidden = false; $('zoom').scrollTop = 0; $('zoom').scrollLeft = 0; }); }
+  /* Xem ảnh lớn. items: danh sách hàm, mỗi hàm trả về { url, res, n, doubt } (hoặc lời hứa trả về thế) của một ảnh; i: ảnh mở đầu tiên.
+     Có nhiều hơn một ảnh thì hiện nút "Trước", "Sau" và vị trí; chuyển ảnh giữ nguyên chỗ đang phóng to để soi cùng một vùng trên các bài. */
+  var zm = { items: [], i: 0, onMove: null, busy: false };
+  function zoomOpen(items, i, onMove) { zm.items = items || []; zm.i = Math.max(0, Math.min(i || 0, zm.items.length - 1)); zm.onMove = onMove || null; return zoomDraw(true); }
+  function zoomDraw(first) {
+    var get = zm.items[zm.i]; if (!get) return Promise.resolve();
+    zm.busy = true;
+    return Promise.resolve(get()).then(function (o) {
+      if (!o || !o.url) { zm.busy = false; if (first) toast('Không còn ảnh của bài này.'); return; }
+      return drawShot($('zoomCv'), o.url, o.res, 0, o.n, o.doubt).then(function () {
+        var z = $('zoom'), many = zm.items.length > 1, st = o.res ? student(o.res.stt) : null;
+        z.hidden = false; if (first) { z.scrollTop = 0; z.scrollLeft = 0; }
+        $('zoomPrev').hidden = $('zoomNext').hidden = $('zoomPos').hidden = !many;
+        $('zoomPrev').disabled = zm.i <= 0; $('zoomNext').disabled = zm.i >= zm.items.length - 1;
+        $('zoomPos').textContent = (zm.i + 1) + '/' + zm.items.length + (st ? ' · ' + st.stt + '. ' + st.name : '');
+        zm.busy = false;
+      });
+    }).catch(function () { zm.busy = false; });
+  }
+  function zoomGo(d) {
+    var j = zm.i + d; if (zm.busy || $('zoom').hidden || j < 0 || j >= zm.items.length) return;
+    zm.i = j; if (zm.onMove) { try { zm.onMove(j); } catch (e) {} } zoomDraw(false);
+  }
+  function liveItem(t) { return function () { return { url: t.url, res: t.res, n: t.n, doubt: liveDoubt(t.res) && !(t.res.stt !== null && state.results[t.res.stt] === t.res) }; }; }
+  function liveZoom(t) {            // mở một bài của lượt quét này; lùi, tiến qua mọi bài đã chụp trong lượt
+    var list = live.shots && live.shots.length ? live.shots : [t], i = -1;
+    list.forEach(function (x, k) { if (x.n === t.n) i = k; });
+    if (i < 0) { list = [t]; i = 0; }
+    zoomOpen(list.map(liveItem), i);
+  }
   function liveStart() {
     if (!ready()) return;
     if (!LIVE_OK) return toast('Trình duyệt này không mở được camera trong app. Thầy cô dùng nút Chụp từng phiếu.', 5000);
     sndInit();
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }).then(function (st) {
-      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = []; live.noneAt = Date.now(); live.keep = 0; live.card = null; live.stillOff = 0;
+      live.stream = st; live.on = true; live.prev = null; live.stable = 0; live.seenAt = 0; live.hold = false; live.lost = 0; live.best = null; live.tries = 0; live.n = 0; live.lastRes = null; live.force = false; live.thumbs = []; live.shots = []; live.noneAt = Date.now(); live.keep = 0; live.card = null; live.stillOff = 0;
       var v = $('liveVideo'); v.srcObject = st; var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
       $('live').hidden = false; $('liveBig').hidden = true; $('liveStill').hidden = true; $('liveThumbs').textContent = ''; $('liveLast').textContent = ''; liveCardDraw(); liveState('', 'Đưa trọn tờ phiếu vào khung hình'); liveCount();
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { live.wake = w; }, function () {}); } catch (e) {}
@@ -2356,8 +2386,11 @@
   $('rvSave').addEventListener('click', function () { saveReview(false); });
   $('rvDrop').addEventListener('click', dropReview);
   $('rvClose').addEventListener('click', closeReview);
-  $('rvShot').addEventListener('click', function () { if (!cur || !cur.url) return; drawShot($('zoomCv'), cur.url, cur.res).then(function () { $('zoom').hidden = false; }); });
+  $('rvShot').addEventListener('click', function () { if (!cur || !cur.url) return; var c = cur; zoomOpen([function () { return { url: c.url, res: c.res }; }], 0); });
   $('zoomClose').addEventListener('click', function () { $('zoom').hidden = true; });
+  $('zoomPrev').addEventListener('click', function () { zoomGo(-1); });
+  $('zoomNext').addEventListener('click', function () { zoomGo(1); });
+  document.addEventListener('keydown', function (e) { if ($('zoom').hidden) return; if (e.key === 'ArrowRight') zoomGo(1); else if (e.key === 'ArrowLeft') zoomGo(-1); else if (e.key === 'Escape') $('zoom').hidden = true; });
   $('btnSave').addEventListener('click', saveGradebook);
   $('btnDetail').addEventListener('click', saveDetail);
   if ($('btnPics')) $('btnPics').addEventListener('click', savePics);
@@ -2383,7 +2416,11 @@
     $('btnSeq').addEventListener('click', seqOpen); $('seqClose').addEventListener('click', seqClose);
     $('seqPrev').addEventListener('click', function () { seqGo(-1); }); $('seqNext').addEventListener('click', function () { seqGo(1); });
     $('seqRev').addEventListener('change', function () { state.seqRev = $('seqRev').checked; persist(); seqOpen(); });
-    $('seqCv').addEventListener('click', function () { var it = seq2.list[seq2.i]; if (!it) return; imgOf(it.stt).then(function (u) { if (u) drawShot($('zoomCv'), u, state.results[it.stt]).then(function () { $('zoom').hidden = false; }); }); });
+    $('seqCv').addEventListener('click', function () {            // xem lần lượt: ảnh lớn lùi / tiến theo đúng thứ tự chấm, màn hình bên dưới chạy theo
+      if (!seq2.list[seq2.i]) return;
+      zoomOpen(seq2.list.map(function (it) { return function () { return imgOf(it.stt).then(function (u) { return { url: u, res: state.results[it.stt] }; }); }; }), seq2.i,
+        function (j) { seq2.i = j; seqShow(); });
+    });
     document.addEventListener('keydown', function (e) { if ($('seq').hidden || !$('zoom').hidden) return; if (e.key === 'ArrowRight') seqGo(1); else if (e.key === 'ArrowLeft') seqGo(-1); else if (e.key === 'Escape') seqClose(); });
   }
   $('btnReset').addEventListener('click', resetResults);

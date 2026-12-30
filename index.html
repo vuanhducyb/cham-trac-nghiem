@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_033">
+<meta name="ctn-ver" content="v_034">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -381,6 +381,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 .zoom[hidden]{display:none}
 .zoom canvas{display:block;width:220%;max-width:none}
 .zoom button{position:fixed;top:10px;right:10px}
+#zoomPrev,#zoomNext{top:auto;bottom:calc(14px + env(safe-area-inset-bottom));min-width:96px;min-height:52px;font-size:17px;font-weight:700}
+#zoomPrev{left:10px;right:auto}#zoomNext{right:10px}
+#zoomPrev[hidden],#zoomNext[hidden],#zoomPos[hidden]{display:none}
+#zoomPrev:disabled,#zoomNext:disabled{opacity:.4}
+#zoomPos{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(26px + env(safe-area-inset-bottom));max-width:calc(100% - 240px);padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.72);color:#fff;font-size:14px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dlg{position:fixed;inset:0;background:rgba(8,14,24,.55);z-index:60;display:grid;place-items:center;padding:24px}
 .dlg[hidden]{display:none}
 .dlg>div{background:var(--surface);border-radius:14px;padding:18px;max-width:380px;width:100%;display:flex;flex-direction:column;gap:14px}
@@ -462,15 +467,16 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
   </div></div>
   <div class="foot"><button class="btn big" id="seqPrev">‹ Tờ trước</button><button class="btn primary big" id="seqNext">Tờ sau ›</button></div>
 </div>
-<div class="zoom" id="zoom" hidden><canvas id="zoomCv"></canvas><button class="btn" id="zoomClose">Đóng</button></div>
+<div class="zoom" id="zoom" hidden><canvas id="zoomCv"></canvas><button class="btn" id="zoomClose">Đóng</button>
+  <button class="btn" id="zoomPrev" hidden aria-label="Ảnh trước">‹ Trước</button><span id="zoomPos" hidden></span><button class="btn" id="zoomNext" hidden aria-label="Ảnh sau">Sau ›</button></div>
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=ddb4e148"></script>
-<script src="peerjs.min.js?v=ddb4e148"></script>
-<script src="qrcode.js?v=ddb4e148"></script>
-<script src="omr.js?v=ddb4e148"></script>
-<script src="xls.js?v=ddb4e148"></script>
-<script src="app.js?v=ddb4e148"></script>
+<script src="xlsx.full.min.js?v=bcb18bfc"></script>
+<script src="peerjs.min.js?v=bcb18bfc"></script>
+<script src="qrcode.js?v=bcb18bfc"></script>
+<script src="omr.js?v=bcb18bfc"></script>
+<script src="xls.js?v=bcb18bfc"></script>
+<script src="app.js?v=bcb18bfc"></script>
 </body>
 </html>
