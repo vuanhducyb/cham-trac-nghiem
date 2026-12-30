@@ -857,7 +857,7 @@
   function pendWhy(res) {
     var w = [], by = res.who && res.who.by, nf = relevantFlags(res).filter(needLook).length;
     var other = res.stt === null ? sbdOtherClass(res.sbd) : '';
-    if (res.stt === null) w.push(other ? 'số báo danh của lớp ' + other : 'chưa rõ học sinh');
+    if (res.stt === null) w.push(other ? 'số báo danh của lớp ' + other : (/^\d+$/.test(res.sbd || '') && state.cls && state.cls.students.some(function (x) { return !!x.sbd; })) ? 'tô sai số báo danh, chọn tên học sinh' : 'chưa rõ học sinh');
     else if (state.results[res.stt] || elsewhere(res.stt)) w.push('học sinh đã có bài chấm');
     else if (res.sbdNear) w.push('số báo danh đọc chưa chắc');
     else if (by === 'lech' || by === 'lech-nhe' || by === 'ten-chua-chac' || (res.who && res.who.order)) w.push('kiểm tra học sinh');
@@ -996,6 +996,8 @@
   function liveCardSet(job, st, why) {
     if (!live.on || !job || !job.live || !live.card || live.card.n !== job.no) return;
     live.card.st = st; live.card.why = why || ''; liveCardDraw();
+    var c = live.card, still = $('liveStill'), shown = !still.hidden;
+    drawShot(still, c.url, c.res, 0, c.n, liveDoubt(c.res)).then(function () { if (live.on && live.card === c) still.hidden = !shown; }).catch(function () {});
   }
   function liveCardDraw() {
     var c = live.card, box = $('liveCard'); if (!box) return;
@@ -1166,13 +1168,37 @@
   // Dòng ghi kết quả đóng ở lề trên của ảnh phiếu: học sinh, số báo danh, mã đề, điểm trắc nghiệm, số câu đúng từng phần.
   function drawStamp(cx, k, res, no) {
     var g = grade(res), st = student(res.stt), key = state.key, m = maxTN();
-    var l1 = (no ? 'Bài số ' + no + ' · ' : '') + (st ? st.stt + '. ' + st.name : 'Chưa rõ học sinh') + (res.sbd ? ' · SBD ' + res.sbd : '');
+    var sbdBad = !!(st && st.sbd && res.sbd && String(st.sbd) !== String(res.sbd));
+    var l1 = (st ? st.stt + '. ' + st.name : 'CHƯA RÕ HỌC SINH') + (res.sbd ? (sbdBad ? ' · SBD TÔ SAI: ' + res.sbd + ' (đúng là ' + st.sbd + ')' : st ? ' · SBD ' + res.sbd : ' · SBD tô: ' + res.sbd) : '') + (no ? ' · bài số ' + no : '');
     var l2 = 'Mã đề ' + (madeOf(res) || '?') + (g ? ' · Trắc nghiệm ' + fmt(g.tn) + '/' + fmt(m) + ' · Phần I: ' + g.n1 + '/' + key.n1 + (key.n2 ? ' · Phần II: ' + g.n2 + ' ý đúng' : '') + (key.n3 ? ' · Phần III: ' + g.n3 + '/' + key.n3 : '') : ' · chưa có đáp án của mã đề này');
     var x = 12 * k, y = 2 * k, w = (T.W - 24) * k, h = 36 * k;       // nằm gọn ở lề trên, không đè lên tên phiếu
     cx.fillStyle = '#ffffff'; cx.fillRect(x, y, w, h); cx.lineWidth = Math.max(2, 1.2 * k); cx.strokeStyle = '#c1121f'; cx.strokeRect(x, y, w, h);
     cx.textBaseline = 'middle'; cx.textAlign = 'left';
-    cx.fillStyle = '#111827'; cx.font = '600 ' + Math.round(10.5 * k) + 'px sans-serif'; cx.fillText(l1, x + 8 * k, y + 10.5 * k, w - 16 * k);
+    cx.fillStyle = (sbdBad || !st) ? '#c1121f' : '#111827'; cx.font = '700 ' + Math.round(12.5 * k) + 'px sans-serif'; cx.fillText(l1, x + 8 * k, y + 10.5 * k, w - 16 * k);
     cx.fillStyle = '#c1121f'; cx.font = '700 ' + Math.round(12.5 * k) + 'px sans-serif'; cx.fillText(l2, x + 8 * k, y + 25.5 * k, w - 16 * k);
+  }
+  /* Mã đề có vấn đề (tô sai mã không có trong đáp án, tô thiếu, tô mờ hoặc tô hai số, hoặc thầy cô đã phải chọn lại mã đề khi xem lại):
+     khoanh một vòng đỏ ngay bên phải khối tô mã đề, kèm mã học sinh tô và mã đã dùng để chấm. Không vẽ đè lên các ô tô. */
+  function madeIssue(res) {
+    if (oneCode()) return null;                                   // đáp án chỉ có một mã đề: không cần tô mã đề
+    var fixed = res.made0 !== undefined && res.made0 !== res.made, read = fixed ? res.made0 : (res.made || '');
+    var flagged = (res.flags || []).some(function (f) { return f.part === 'made'; });
+    var why = fixed ? 'sua' : !keyOf(res) ? 'sai' : (!read || /[^0-9]/.test(read)) ? 'thieu' : flagged ? 'mo' : '';
+    return why ? { why: why, read: read, used: keyOf(res) ? madeOf(res) : '' } : null;
+  }
+  function drawMadeMark(cx, k, res) {
+    var mi = madeIssue(res); if (!mi) return;
+    var RED = '#d90429', x = 581 * k, y = 124 * k, r = 9 * k;      // lề phải, bên ngoài cột số in cạnh khối mã đề
+    cx.save(); cx.strokeStyle = RED; cx.fillStyle = RED; cx.lineWidth = Math.max(2, 2.2 * k);
+    cx.beginPath(); cx.arc(x, y, r, 0, 6.2832); cx.stroke();
+    cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = '800 ' + Math.round(13 * k) + 'px Arial, Helvetica, sans-serif'; cx.fillText('!', x, y + 0.5 * k);
+    if (k >= 0.6) {
+      var shown = String(mi.read || '').replace(/[^0-9]/g, '?');
+      var lines = ['MÃ ĐỀ', 'tô:', shown && /[0-9]/.test(shown) ? shown : 'trống'].concat(mi.used ? ['chấm:', mi.used] : ['chưa', 'rõ']);
+      cx.font = '700 ' + Math.round(6.5 * k) + 'px Arial, Helvetica, sans-serif'; cx.lineJoin = 'round'; cx.lineWidth = Math.max(2, 2 * k); cx.strokeStyle = '#ffffff';
+      lines.forEach(function (t, i) { var yy = (140 + i * 8.6) * k; cx.strokeText(t, x, yy, 25 * k); cx.fillText(t, x, yy, 25 * k); });
+    }
+    cx.restore();
   }
   // Ghi điểm đã chấm vào ô ĐIỂM in sẵn trên phiếu (góc trên bên trái): số đỏ, to. Chữ có viền trắng, không tô nền, để vẫn thấy những gì đã viết trong ô.
   var SCORE_BOX = { x0: 34, x1: 145, y0: 138, y1: 254 };      // phần trống của ô ĐIỂM, tính theo điểm in (pt) của mẫu phiếu
@@ -1180,14 +1206,15 @@
     var g = grade(res); if (!g) return;
     var RED = '#d90429', cxm = (SCORE_BOX.x0 + SCORE_BOX.x1) / 2 * k, wmax = (SCORE_BOX.x1 - SCORE_BOX.x0 - 8) * k, m = maxTN();
     var ti = state.tlImp && state.tlImp.map[res.stt], tl = res.tl !== null && res.tl !== undefined ? res.tl : (ti ? ti.v : null);
-    var put = function (txt, y, size, weight) {
+    var put = function (txt, y, size, weight, color) {
       cx.font = weight + ' ' + Math.round(size * k) + 'px Arial, Helvetica, sans-serif';
       var w = cx.measureText(txt).width; if (w > wmax) { size = size * wmax / w; cx.font = weight + ' ' + Math.round(size * k) + 'px Arial, Helvetica, sans-serif'; }
       cx.lineJoin = 'round'; cx.lineWidth = Math.max(2, size * k * 0.14); cx.strokeStyle = '#ffffff'; cx.strokeText(txt, cxm, y * k);
-      cx.fillStyle = RED; cx.fillText(txt, cxm, y * k);
+      cx.fillStyle = color || RED; cx.fillText(txt, cxm, y * k);
     };
     cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    put(fmt(g.tn), tl === null ? 190 : 180, 54, '800');
+    var stn = student(res.stt); if (stn) put(stn.name, 147, 10, '700', '#1e3a8a');      // tên học sinh, chữ xanh đậm, tự co cho vừa ô
+    put(fmt(g.tn), tl === null ? 192 : 183, 54, '800');
     put('trắc nghiệm' + (m === null ? '' : ' / ' + fmt(m)), tl === null ? 228 : 213, 11, '700');
     if (tl !== null) put('TL ' + fmt(Number(tl)) + ' · Tổng ' + fmt(total(res)), 238, 13, '800');
     cx.restore();
@@ -1206,7 +1233,7 @@
     return loadImg(url).then(function (im) {
       var w = width || im.naturalWidth, h = Math.round(w * im.naturalHeight / im.naturalWidth), k = w / T.W;
       cv.width = w; cv.height = h; var cx = cv.getContext('2d');
-      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res);
+      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawMadeMark(cx, k, res); if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res);
       if (k >= 0.6) drawStamp(cx, k, res, no);      // ảnh thu nhỏ thì không ghi chữ
     });
   }
@@ -2049,6 +2076,7 @@
     for (i = 0; i < 6; i++) r.p3.push(s(x.p3 && x.p3[i], 6));
     (Array.isArray(x.flags) ? x.flags : []).slice(0, 200).forEach(function (f) { if (f && typeof f === 'object') r.flags.push({ part: s(f.part, 4), q: f.q | 0, sub: f.sub == null ? null : f.sub | 0, kind: s(f.kind, 8), which: f.which == null ? undefined : f.which | 0 }); });
     if (x.edited) r.edited = true;
+    if (typeof x.made0 === 'string') r.made0 = s(x.made0, 8);
     return r;
   }
   function hostConn(c) {
@@ -2307,7 +2335,7 @@
   $('fCam').addEventListener('change', function (e) { handleFiles(Array.prototype.slice.call(e.target.files), false); e.target.value = ''; });
   $('fPick').addEventListener('change', function (e) { handleFiles(Array.prototype.slice.call(e.target.files), true); e.target.value = ''; });
   $('rvStu').addEventListener('change', function (e) { if (e.target.value === '__all') { stuFill(true); return; } cur.res.stt = e.target.value === '' ? null : parseInt(e.target.value, 10); cur.res.sbdNear = false; if (cur.res.who) cur.res.who.by = 'tay'; updateReview(); });
-  $('rvCode').addEventListener('change', function (e) { cur.res.made = e.target.value; updateReview(); });
+  $('rvCode').addEventListener('change', function (e) { if (cur.res.made0 === undefined) cur.res.made0 = cur.res.made || ''; cur.res.made = e.target.value; updateReview(); });
   $('rvTl').addEventListener('input', function (e) { var v = num(e.target.value); cur.res.tl = e.target.value.trim() === '' ? null : (v === null || v < 0 ? cur.res.tl : v); updateReview(); });
   $('rvSaveNext').addEventListener('click', function () { saveReview(true); });
   $('rvSave').addEventListener('click', function () { saveReview(false); });
