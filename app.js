@@ -977,12 +977,16 @@
     beep(true);
     var still = $('liveStill');
     live.stillOff = 0;
-    drawShot(still, url, res, 0, n, liveDoubt(res)).then(function () { if (live.on && live.card && live.card.n === n && live.stillOff !== n) still.hidden = false; }).catch(function () {});
-    var shot = { n: n, url: url, res: res }; if (!live.shots) live.shots = []; live.shots.push(shot);      // mọi bài của lượt quét, để lùi / tiến khi xem ảnh lớn
+    var drawnStt = res.stt;
+    var shot = { n: n, url: url, res: res, cv: el('canvas', { width: 150, height: 212 }) };
+    drawShot(still, url, res, 0, n, liveDoubt(res)).then(function () {
+      if (live.on && live.card && live.card.n === n) { live.card.drawn = drawnStt; if (live.stillOff !== n) still.hidden = false; if (res.stt !== drawnStt) liveStillRedraw(live.card); }
+    }).catch(function () {}).then(function () { setTimeout(function () { drawShot(shot.cv, url, res, 150).catch(function () {}); }, 60); });      // ảnh nhỏ vẽ sau, không tranh việc với ảnh lớn
+    if (!live.shots) live.shots = []; live.shots.push(shot);      // mọi bài của lượt quét, để lùi / tiến khi xem ảnh lớn
     live.thumbs.push(shot); live.thumbs = live.thumbs.slice(-4);
     var box = $('liveThumbs'); box.textContent = '';
     live.thumbs.forEach(function (t) {
-      var cv = el('canvas', { width: 150, height: 212 }); drawShot(cv, t.url, t.res, 150).catch(function () {});
+      var cv = t.cv;
       box.appendChild(el('button', { type: 'button', 'aria-label': 'Xem ảnh đã đánh dấu của bài số ' + t.n, on: { click: function () { liveZoom(t); } } }, [cv, el('i', { text: String(t.n) })]));
     });
   }
@@ -994,11 +998,16 @@
   // Bài có ô tô chưa chắc vẫn hiện điểm tạm tính (thầy cô muốn ghi điểm ngay) và vẫn nằm trong danh sách cần xem lại.
   // Chỉ khi chưa biết mã đề, tức chưa có đáp án để tính, mới không có điểm để hiện.
   function liveDoubt(res) { return !keyOf(res); }
+  function liveStillRedraw(c) {
+    c.drawn = c.res.stt;
+    drawShot($('liveStill'), c.url, c.res, 0, c.n, liveDoubt(c.res)).then(function () {
+      var sh = (live.shots || []).filter(function (x) { return x.n === c.n; })[0]; if (sh && sh.cv) drawShot(sh.cv, c.url, c.res, 150).catch(function () {});
+    }).catch(function () {});
+  }
   function liveCardSet(job, st, why) {
     if (!live.on || !job || !job.live || !live.card || live.card.n !== job.no) return;
     live.card.st = st; live.card.why = why || ''; liveCardDraw();
-    var c = live.card, still = $('liveStill'), shown = !still.hidden;
-    drawShot(still, c.url, c.res, 0, c.n, liveDoubt(c.res)).then(function () { if (live.on && live.card === c) still.hidden = !shown; }).catch(function () {});
+    if (live.card.drawn !== undefined && live.card.drawn !== live.card.res.stt) liveStillRedraw(live.card);        // tên vừa rõ (hoặc vừa đổi): vẽ lại ảnh đang hiện; tên đã đúng thì thôi
   }
   function liveCardDraw() {
     var c = live.card, box = $('liveCard'); if (!box) return;
@@ -1232,7 +1241,22 @@
   }
   // Ghi điểm đã chấm vào ô ĐIỂM in sẵn trên phiếu (góc trên bên trái): số đỏ, to. Chữ có viền trắng, không tô nền, để vẫn thấy những gì đã viết trong ô.
   var SCORE_BOX = { x0: 34, x1: 145, y0: 138, y1: 254 };      // phần trống của ô ĐIỂM, tính theo điểm in (pt) của mẫu phiếu
-  function drawScore(cx, k, res) {
+  // Tên học sinh: chữ xanh đậm trên dải nền vàng ở đầu ô ĐIỂM cho nổi, tên dài thì xuống hai dòng. Chưa rõ học sinh thì ghi chữ đỏ.
+  // Trả về true nếu tên chiếm hai dòng (để phần điểm bên dưới lùi xuống).
+  function drawName(cx, k, res) {
+    var st = student(res.stt), name = st ? st.name : 'Chưa rõ học sinh', cxm = (SCORE_BOX.x0 + SCORE_BOX.x1) / 2 * k, wmax = (SCORE_BOX.x1 - SCORE_BOX.x0 - 8) * k;
+    var FONT = function (sz) { return '800 ' + Math.round(sz * k) + 'px Arial, Helvetica, sans-serif'; }, words = name.split(' '), lines = [name], size = 14, two = false;
+    cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = FONT(size);
+    if (cx.measureText(name).width > wmax && words.length > 2) { var cut = Math.ceil(words.length / 2); lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')]; size = 13; two = true; }
+    var lh = size + 2, top = SCORE_BOX.y0 + 1, hgt = lines.length * lh + 3;
+    cx.fillStyle = '#ffe600'; cx.fillRect((SCORE_BOX.x0 - 1) * k, top * k, (SCORE_BOX.x1 - SCORE_BOX.x0 + 2) * k, hgt * k);
+    lines.forEach(function (t, i) {
+      var sz = size; cx.font = FONT(sz); var w = cx.measureText(t).width; if (w > wmax) { sz = sz * wmax / w; cx.font = FONT(sz); }
+      cx.fillStyle = st ? '#0b2a8a' : '#c1121f'; cx.fillText(t, cxm, (top + 1.5 + lh * (i + 0.5)) * k);
+    });
+    cx.restore(); return two;
+  }
+  function drawScore(cx, k, res, two) {
     var g = grade(res); if (!g) return;
     var RED = '#d90429', cxm = (SCORE_BOX.x0 + SCORE_BOX.x1) / 2 * k, wmax = (SCORE_BOX.x1 - SCORE_BOX.x0 - 8) * k, m = maxTN();
     var ti = state.tlImp && state.tlImp.map[res.stt], tl = res.tl !== null && res.tl !== undefined ? res.tl : (ti ? ti.v : null);
@@ -1243,19 +1267,6 @@
       cx.fillStyle = color || RED; cx.fillText(txt, cxm, y * k);
     };
     cx.save(); cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    // Tên học sinh: chữ xanh đậm trên dải nền vàng ở đầu ô ĐIỂM cho nổi, tên dài thì xuống hai dòng.
-    var stn = student(res.stt), two = false;
-    if (stn) {
-      var FONT = function (sz) { return '800 ' + Math.round(sz * k) + 'px Arial, Helvetica, sans-serif'; }, words = stn.name.split(' '), lines = [stn.name], size = 14;
-      cx.font = FONT(size);
-      if (cx.measureText(stn.name).width > wmax && words.length > 2) { var cut = Math.ceil(words.length / 2); lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')]; size = 13; two = true; }
-      var lh = size + 2, top = SCORE_BOX.y0 + 1, hgt = lines.length * lh + 3;
-      cx.fillStyle = '#ffe600'; cx.fillRect((SCORE_BOX.x0 - 1) * k, top * k, (SCORE_BOX.x1 - SCORE_BOX.x0 + 2) * k, hgt * k);
-      lines.forEach(function (t, i) {
-        var sz = size; cx.font = FONT(sz); var w = cx.measureText(t).width; if (w > wmax) { sz = sz * wmax / w; cx.font = FONT(sz); }
-        cx.fillStyle = '#0b2a8a'; cx.fillText(t, cxm, (top + 1.5 + lh * (i + 0.5)) * k);
-      });
-    }
     if (tl === null) { put(fmt(g.tn), two ? 198 : 193, 54, '800'); put('trắc nghiệm' + (m === null ? '' : ' / ' + fmt(m)), two ? 234 : 229, 11, '700'); }
     else {
       put(fmt(g.tn), two ? 193 : 186, two ? 42 : 50, '800');
@@ -1278,8 +1289,9 @@
     return loadImg(url).then(function (im) {
       var w = width || im.naturalWidth, h = Math.round(w * im.naturalHeight / im.naturalWidth), k = w / T.W;
       cv.width = w; cv.height = h; var cx = cv.getContext('2d');
-      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawMadeMark(cx, k, res); if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res);
-      if (k >= 0.6) drawStamp(cx, k, res, no);      // ảnh thu nhỏ thì không ghi chữ
+      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawMadeMark(cx, k, res);
+      var two = drawName(cx, k, res);                // trên ảnh chỉ ghi tên học sinh và điểm trong ô ĐIỂM, không còn dòng chữ ở lề trên
+      if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res, two);
     });
   }
   function imgOf(stt) { return imgs[stt] ? Promise.resolve(imgs[stt]) : idbGet(String(stt)).then(function (u) { if (u) imgs[stt] = u; return u; }); }
