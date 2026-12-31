@@ -814,10 +814,14 @@
     if (!conf || !r.crop || Date.now() < aiPauseUntil) return settle(res, r.url, job);
     // Đọc tên bằng Claude là nhánh riêng cho phiếu mà số báo danh không chỉ ra học sinh nào (không tô, tô sai, em chưa có số báo danh trong sổ):
     // phiếu đã nhận ra học sinh bằng số báo danh thì không hỏi Claude, đỡ tốn lượt dùng.
-    if (conf.claude && res.stt !== null && !res.sbdNear) return settle(res, r.url, job);
+    // Số báo danh đã chỉ đúng một học sinh: lưu ngay, không hỏi AI (với mọi loại AI). Trước đây bản dùng khoá Gemini vẫn hỏi AI cho mọi phiếu để đối chiếu tên,
+    // nên phiếu nào cũng phải chờ mạng, và khi máy chủ AI quá tải thì chờ tới 10–15 giây.
+    if (res.stt !== null && !res.sbdNear) return settle(res, r.url, job);
     if (res.stt === null && sbdOtherClass(res.sbd)) return settle(res, r.url, job);      // phiếu của lớp khác: không dò tên trong lớp này, kẻo ghi nhầm cho em trùng tên
     naming++; renderScan();
-    aiReadName(r.crop, conf).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
+    // Chờ AI đọc tên tối đa 6 giây; quá hạn thì coi như chưa đọc được, phiếu vào danh sách xem lại (vẫn có điểm) để việc chấm không bị đứng.
+    var slow = new Promise(function (ok, no) { setTimeout(function () { var er = new Error('AI trả lời chậm'); er.code = 'slow'; no(er); }, 6000); });
+    Promise.race([aiReadName(r.crop, conf), slow]).then(function (text) { aiFails = 0; decideWho(res, text); }, function (e) {
       res.who = { by: res.stt !== null ? 'sbd' : null, err: (e && e.message) || 'lỗi' };
       if (conf.claude) {
         if (e && e.code === 'not_granted') { state.ai.claude = false; persist(); renderAi(); toast('Claude chưa được phép đọc tên. Bật lại ở thẻ Thiết lập nếu thầy cô muốn dùng.', 6000); }

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta name="ctn-ver" content="v_037">
+<meta name="ctn-ver" content="v_038">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App chấm trắc nghiệm</title>
@@ -143,7 +143,7 @@ main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
     <p class="state" id="aiState"></p>
     <div class="field"><label for="aiKey">Khoá API</label><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Dán khoá lấy ở aistudio.google.com/apikey"></div>
     <div class="two"><button class="btn primary" id="btnAiSave">Lưu và thử khoá</button><button class="btn danger" id="btnAiOff">Tắt, xoá khoá</button></div>
-    <p class="note">Khoá chỉ lưu trên máy này. Số báo danh vẫn được dùng để đối chiếu: nếu tên và số báo danh chỉ hai em khác nhau, app dừng lại cho thầy cô chọn.</p>
+    <p class="note">Khoá chỉ lưu trên máy này. Phiếu tô đúng số báo danh thì app lấy học sinh theo số báo danh và chấm ngay, không hỏi AI. AI chỉ đọc tên khi số báo danh bị thiếu, sai hoặc lớp không có số báo danh; chờ quá 6 giây thì phiếu vào danh sách xem lại.</p>
   </div>
   <div class="step" id="claudeCard" hidden>
     <header><h2>Đọc tên bằng Claude</h2></header>
@@ -472,11 +472,11 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:p
 <div class="dlg" id="dlg" hidden role="alertdialog" aria-modal="true" aria-labelledby="dlgMsg"><div><p id="dlgMsg"></p><div class="two"><button class="btn" id="dlgNo">Thôi</button><button class="btn primary" id="dlgYes">Đồng ý</button></div></div></div>
 <div class="toast" id="toast" hidden role="status"></div>
 
-<script src="xlsx.full.min.js?v=ba908ae3"></script>
-<script src="peerjs.min.js?v=ba908ae3"></script>
-<script src="qrcode.js?v=ba908ae3"></script>
-<script src="omr.js?v=ba908ae3"></script>
-<script src="xls.js?v=ba908ae3"></script>
-<script src="app.js?v=ba908ae3"></script>
+<script src="xlsx.full.min.js?v=6e7f3982"></script>
+<script src="peerjs.min.js?v=6e7f3982"></script>
+<script src="qrcode.js?v=6e7f3982"></script>
+<script src="omr.js?v=6e7f3982"></script>
+<script src="xls.js?v=6e7f3982"></script>
+<script src="app.js?v=6e7f3982"></script>
 </body>
 </html>
