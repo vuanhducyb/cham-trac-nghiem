@@ -2009,6 +2009,181 @@
      Máy chụp nhận danh sách lớp, đáp án, thang điểm; chấm tại chỗ; gửi từng bài về máy nạp dữ liệu. File sổ điểm không rời máy nạp dữ liệu. */
   var CODE_CH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   function randCode(n) { var a = new Uint8Array(n), s = ''; crypto.getRandomValues(a); for (var i = 0; i < n; i++) s += CODE_CH[a[i] % 32]; return s; }
+
+  /* ---------- Đường dự phòng khi hai máy không nối trực tiếp được ----------
+     Bình thường máy chụp và máy tính nối thẳng với nhau (WebRTC). Ở nhiều mạng (Wi-Fi trường chặn máy nói chuyện với nhau, 4G/5G) việc nối thẳng
+     thất bại, và các máy chủ chuyển tiếp miễn phí của thư viện ghép máy không còn chạy. Khi đó hai máy gửi tin cho nhau qua một máy chủ trung gian
+     công cộng (giao thức MQTT qua WebSocket, cổng mã hoá). Thử lần lượt các máy chủ trong RELAY_URLS; máy tính nghe trên tất cả.
+     Bảo mật: mọi tin đều được mã hoá ngay trên máy (AES-GCM) bằng khoá suy ra từ mã ghép (PBKDF2), máy chủ trung gian chỉ thấy dữ liệu đã mã hoá,
+     tên kênh cũng suy ra từ mã ghép nên người không có mã không tìm được kênh. Tin dài được cắt thành khúc và gửi có xác nhận từng khúc. */
+  var RELAY_URLS = window.CTN_RELAY || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  var RELAY_OK = !!(window.crypto && crypto.subtle && window.WebSocket && window.TextEncoder && RELAY_URLS.length);
+  var RELAY_CHUNK = 40000, relayKeyCache = {};
+  function relayKeys(code) {
+    if (relayKeyCache[code]) return relayKeyCache[code];
+    var te = new TextEncoder();
+    return (relayKeyCache[code] = crypto.subtle.importKey('raw', te.encode('ctn-relay|' + code), 'PBKDF2', false, ['deriveBits'])
+      .then(function (k) { return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: te.encode('cham-trac-nghiem relay v1'), iterations: 150000, hash: 'SHA-256' }, k, 384); })
+      .then(function (bits) {
+        var b = new Uint8Array(bits), hex = ''; for (var i = 0; i < 16; i++) hex += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+        return crypto.subtle.importKey('raw', b.slice(16, 48), 'AES-GCM', false, ['encrypt', 'decrypt']).then(function (key) { return { topic: 'ctn1/' + hex, key: key }; });
+      }));
+  }
+  // Máy khách MQTT 3.1.1 tối thiểu: CONNECT, SUBSCRIBE, PUBLISH có xác nhận (QoS 1), PING.
+  function Mqtt(url) { this.url = url; this.ws = null; this.buf = new Uint8Array(0); this.id = 1; this.acks = {}; this.onmsg = null; this.onclose = null; this.alive = false; this.dead = false; }
+  Mqtt.prototype._raw = function (first, body) {
+    var n = body.length, len = []; do { var d = n % 128; n = Math.floor(n / 128); len.push(n > 0 ? d | 128 : d); } while (n > 0);
+    var out = new Uint8Array(1 + len.length + body.length); out[0] = first; out.set(len, 1); out.set(body, 1 + len.length);
+    this.ws.send(out);
+  };
+  Mqtt.prototype._str = function (t) { var b = new TextEncoder().encode(t), o = new Uint8Array(2 + b.length); o[0] = b.length >> 8; o[1] = b.length & 255; o.set(b, 2); return o; };
+  Mqtt.prototype._cat = function (parts) { var n = 0; parts.forEach(function (x) { n += x.length; }); var o = new Uint8Array(n), at = 0; parts.forEach(function (x) { o.set(x, at); at += x.length; }); return o; };
+  Mqtt.prototype.connect = function () {
+    var me = this;
+    return new Promise(function (ok, no) {
+      var ws, done = false, fail = function (e) { if (!done) { done = true; clearTimeout(t); no(e instanceof Error ? e : new Error(String(e))); } me._down(); };
+      try { ws = me.ws = new WebSocket(me.url, 'mqtt'); } catch (e) { return no(e); }
+      ws.binaryType = 'arraybuffer';
+      var t = setTimeout(function () { fail('timeout'); }, 9000);
+      ws.onopen = function () { try { me._raw(0x10, me._cat([new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 40]), me._str('ctn' + randCode(14))])); } catch (e) { fail(e); } };
+      ws.onmessage = function (ev) {
+        me.seen = Date.now();
+        var add = new Uint8Array(ev.data), b = me.buf.length ? me._cat([me.buf, add]) : add;
+        for (;;) {
+          if (b.length < 2) break;
+          var n = 0, mul = 1, i = 1, part = true; while (i < b.length && i <= 4) { var d = b[i++]; n += (d & 127) * mul; mul *= 128; if (!(d & 128)) { part = false; break; } }
+          if (part || b.length < i + n) break;
+          var type = b[0] >> 4, flags = b[0] & 15, body = b.subarray(i, i + n); b = b.subarray(i + n);
+          if (type === 2) { if (!done) { done = true; clearTimeout(t); if (body[1] === 0) { me.alive = true; me.ping = setInterval(function () { try { if (Date.now() - me.seen > 75000) return me.close(); me._raw(0xC0, new Uint8Array(0)); } catch (e) {} }, 25000); ok(me); } else { no(new Error('connack ' + body[1])); me._down(); } } }
+          else if (type === 3) {
+            var tl = (body[0] << 8) | body[1], topic = new TextDecoder().decode(body.subarray(2, 2 + tl)), at = 2 + tl, qos = (flags >> 1) & 3;
+            if (qos) { try { me._raw(0x40, body.subarray(at, at + 2)); } catch (e) {} at += 2; }
+            var pay = body.slice(at); if (me.onmsg) { try { me.onmsg(topic, pay); } catch (e) {} }
+          } else if (type === 4 || type === 9) { var id = (body[0] << 8) | body[1], a = me.acks[id]; if (a) { delete me.acks[id]; a(true); } }
+        }
+        me.buf = b.length ? b.slice() : new Uint8Array(0);
+      };
+      ws.onerror = function () { fail('lỗi kết nối'); };
+      ws.onclose = function () { fail('đã đóng'); };
+    });
+  };
+  Mqtt.prototype._wait = function (send) {
+    var me = this;
+    return new Promise(function (ok, no) {
+      if (!me.alive) return no(new Error('chưa nối'));
+      var id = me.id = (me.id % 65000) + 1, t = setTimeout(function () { if (me.acks[id]) { delete me.acks[id]; no(new Error('quá giờ')); me.close(); } }, 15000);
+      me.acks[id] = function (good) { clearTimeout(t); if (good) ok(); else no(new Error('mất kết nối')); };
+      try { send(new Uint8Array([id >> 8, id & 255])); } catch (e) { delete me.acks[id]; clearTimeout(t); no(e); }
+    });
+  };
+  Mqtt.prototype.subscribe = function (topic) { var me = this; return this._wait(function (id) { me._raw(0x82, me._cat([id, me._str(topic), new Uint8Array([1])])); }); };
+  Mqtt.prototype.publish = function (topic, payload) { var me = this; return this._wait(function (id) { me._raw(0x32, me._cat([me._str(topic), id, payload])); }); };
+  Mqtt.prototype._down = function () {
+    if (this.dead) return; this.dead = true; this.alive = false; clearInterval(this.ping);
+    var a = this.acks; this.acks = {}; Object.keys(a).forEach(function (k) { try { a[k](false); } catch (e) {} });
+    try { this.ws.onclose = this.ws.onerror = this.ws.onmessage = null; this.ws.close(); } catch (e) {}
+    if (this.onclose) { try { this.onclose(); } catch (e) {} }
+  };
+  Mqtt.prototype.close = function () { this._down(); };
+
+  // Khung tin trên đường dự phòng: byte 0 = loại (1 dữ liệu, 2 xin nối, 3 nhận nối, 4 còn sống, 5 đóng), byte 1..8 = mã máy gửi,
+  // riêng khung dữ liệu: 4 byte số tin, 2 byte số khúc, 2 byte tổng số khúc, rồi tới khúc dữ liệu đã mã hoá.
+  function relayFrame(type, from, id, idx, total, chunk) {
+    var o = new Uint8Array(type === 1 ? 17 + chunk.length : 9); o[0] = type; for (var i = 0; i < 8; i++) o[1 + i] = from.charCodeAt(i) || 48;
+    if (type === 1) { o[9] = (id >>> 24) & 255; o[10] = (id >>> 16) & 255; o[11] = (id >>> 8) & 255; o[12] = id & 255; o[13] = idx >> 8; o[14] = idx & 255; o[15] = total >> 8; o[16] = total & 255; o.set(chunk, 17); }
+    return o;
+  }
+  function relayFrom(p) { var t = ''; for (var i = 1; i < 9 && i < p.length; i++) t += String.fromCharCode(p[i]); return t; }
+  // Một "kết nối" trên đường dự phòng, dùng được như kết nối trực tiếp: on('open' | 'data' | 'close' | 'error'), send(), close(), open.
+  function RConn(keys, mqtt, toTopic, me) { this.keys = keys; this.m = mqtt; this.to = toTopic; this.me = me; this.open = false; this.gone = false; this._relay = true; this.h = {}; this.q = []; this.busy = false; this.parts = {}; this.doneIds = []; this.seq = Math.floor(Math.random() * 1e9); this.rx = Promise.resolve(); this.seen = Date.now(); }
+  RConn.prototype.on = function (e, f) { (this.h[e] = this.h[e] || []).push(f); };
+  RConn.prototype._emit = function (e, a) { (this.h[e] || []).slice().forEach(function (f) { try { f(a); } catch (x) {} }); };
+  RConn.prototype._ctrl = function (type) { try { if (this.m.alive) this.m.publish(this.to, relayFrame(type, this.me)).catch(function () {}); } catch (e) {} };
+  RConn.prototype.send = function (obj) { if (this.gone) return; this.q.push(obj); this._pump(); };
+  RConn.prototype._pump = function () {
+    var c = this; if (c.busy || !c.q.length || c.gone) return;
+    c.busy = true; var obj = c.q.shift(), iv = crypto.getRandomValues(new Uint8Array(12));
+    crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, c.keys.key, new TextEncoder().encode(JSON.stringify(obj))).then(function (ct) {
+      var data = new Uint8Array(12 + ct.byteLength); data.set(iv, 0); data.set(new Uint8Array(ct), 12);
+      var total = Math.max(1, Math.ceil(data.length / RELAY_CHUNK)), id = (c.seq = (c.seq + 1) >>> 0), i = 0;
+      var next = function () { if (i >= total) return; var k = i++; return c.m.publish(c.to, relayFrame(1, c.me, id, k, total, data.subarray(k * RELAY_CHUNK, (k + 1) * RELAY_CHUNK))).then(next); };
+      var lanes = []; for (var w = 0; w < Math.min(3, total); w++) lanes.push(next());      // gửi ba khúc một lúc cho nhanh; bên nhận ghép theo số khúc
+      return Promise.all(lanes);
+    }).then(function () { c.busy = false; c._pump(); }, function () { c.busy = false; c._close(); });
+  };
+  RConn.prototype._chunk = function (p) {
+    var c = this; if (p.length < 17) return;
+    var id = ((p[9] << 24) | (p[10] << 16) | (p[11] << 8) | p[12]) >>> 0, idx = (p[13] << 8) | p[14], total = (p[15] << 8) | p[16];
+    if (!total || idx >= total || c.doneIds.indexOf(id) >= 0) return;
+    var part = c.parts[id] || (c.parts[id] = { n: 0, total: total, arr: [], at: Date.now() });
+    if (part.total !== total || part.arr[idx]) return;
+    part.arr[idx] = p.subarray(17); part.n++;
+    var ids = Object.keys(c.parts); if (ids.length > 12) delete c.parts[ids.sort(function (a, b) { return c.parts[a].at - c.parts[b].at; })[0]];
+    if (part.n < total) return;
+    delete c.parts[id]; c.doneIds.push(id); if (c.doneIds.length > 80) c.doneIds.shift();
+    var n = 0; part.arr.forEach(function (x) { n += x.length; }); var data = new Uint8Array(n), at = 0; part.arr.forEach(function (x) { data.set(x, at); at += x.length; });
+    c.rx = c.rx.then(function () { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12) }, c.keys.key, data.subarray(12)); })
+      .then(function (pt) { var obj = JSON.parse(new TextDecoder().decode(pt)); if (!c.gone) c._emit('data', obj); }).catch(function () {});      // tin không giải mã được (không đúng khoá): bỏ
+  };
+  RConn.prototype._close = function () { if (this.gone) return; this.gone = true; this.open = false; clearInterval(this.ka); this.q = []; if (this.own) { try { this.m.close(); } catch (e) {} } this._emit('close'); };
+  RConn.prototype.close = function () { if (this.gone) return; var c = this; c._ctrl(5); setTimeout(function () { c._close(); }, 250); };
+
+  // Máy tính: nghe trên mọi máy chủ trung gian; mỗi máy chụp xin nối thành một kết nối, đưa cho onConn như kết nối trực tiếp.
+  function relayHost(code, onConn, onReady) {
+    var h = { code: code, stopped: false, ready: false, ms: [], conns: {} };
+    h.stop = function () { h.stopped = true; clearInterval(h.sweep); Object.keys(h.conns).forEach(function (k) { h.conns[k]._close(); }); h.conns = {}; h.ms.forEach(function (m) { try { m.onclose = null; m.close(); } catch (e) {} }); h.ms = []; };
+    if (!RELAY_OK) return h;
+    relayKeys(code).then(function (keys) {
+      var run = function (url) {
+        if (h.stopped) return;
+        var m = new Mqtt(url), again = function (ms) { var i = h.ms.indexOf(m); if (i >= 0) h.ms.splice(i, 1); if (!h.stopped) setTimeout(function () { run(url); }, ms); };
+        m.connect().then(function () { return m.subscribe(keys.topic + '/h'); }).then(function () {
+          if (h.stopped) return m.close();
+          h.ms.push(m); h.ready = true; if (onReady) onReady();
+          m.onmsg = function (topic, p) {
+            if (p.length < 9) return; var type = p[0], from = relayFrom(p), v = h.conns[from];
+            if (type === 2) {
+              if (!v || v.gone || v.m !== m) { if (v) v._close(); v = h.conns[from] = new RConn(keys, m, keys.topic + '/p/' + from, 'HOST0000'); v.open = true; v.seen = Date.now(); v._ctrl(3); onConn(v); }
+              else { v.seen = Date.now(); v._ctrl(3); }
+              return;
+            }
+            if (!v || v.gone) { if (type !== 5) { try { m.publish(keys.topic + '/p/' + from, relayFrame(5, 'HOST0000')).catch(function () {}); } catch (e) {} } return; }      // máy chụp tưởng còn nối: bảo nó nối lại
+            v.seen = Date.now();
+            if (type === 1) v._chunk(p); else if (type === 4) v._ctrl(4); else if (type === 5) { v._close(); delete h.conns[from]; }
+          };
+          m.onclose = function () { Object.keys(h.conns).forEach(function (k) { if (h.conns[k].m === m) { h.conns[k]._close(); delete h.conns[k]; } }); h.ready = h.ms.length > 1; again(4000); };
+        }).catch(function () { try { m.onclose = null; m.close(); } catch (e) {} again(9000); });
+      };
+      RELAY_URLS.forEach(run);
+      h.sweep = setInterval(function () { var now = Date.now(); Object.keys(h.conns).forEach(function (k) { var v = h.conns[k]; if (v.gone || now - v.seen > 50000) { v._close(); delete h.conns[k]; } }); }, 10000);
+    }).catch(function () {});
+    return h;
+  }
+  // Máy chụp: thử lần lượt từng máy chủ trung gian, tới khi máy tính trả lời. Trả về { cancel() }; onOpen(conn) khi nối được, onFail() khi hết cách.
+  function relayDial(code, onOpen, onFail) {
+    var d = { stopped: false, m: null }, pid = randCode(8);
+    d.cancel = function () { d.stopped = true; try { if (d.m) { d.m.onclose = null; d.m.close(); } } catch (e) {} };
+    if (!RELAY_OK) { setTimeout(function () { if (!d.stopped) onFail(); }, 0); return d; }
+    relayKeys(code).then(function (keys) {
+      var i = 0, next = function () {
+        if (d.stopped) return; if (i >= RELAY_URLS.length) return onFail();
+        var m = d.m = new Mqtt(RELAY_URLS[i++]), v = null, t1, t2, gaveUp = false, giveUp = function () { if (gaveUp) return; gaveUp = true; clearTimeout(t1); clearTimeout(t2); try { m.onclose = null; m.close(); } catch (e) {} next(); };
+        m.connect().then(function () { return m.subscribe(keys.topic + '/p/' + pid); }).then(function () {
+          if (d.stopped) return m.close();
+          v = new RConn(keys, m, keys.topic + '/h', pid); v.own = true;
+          m.onmsg = function (topic, p) {
+            if (p.length < 9 || relayFrom(p) !== 'HOST0000') return; v.seen = Date.now();
+            if (p[0] === 3) { if (!v.open && !v.gone && !d.stopped) { clearTimeout(t1); clearTimeout(t2); v.open = true; v.ka = setInterval(function () { if (Date.now() - v.seen > 50000) return v._close(); v._ctrl(4); }, 15000); onOpen(v); v._emit('open'); } }
+            else if (p[0] === 1) v._chunk(p); else if (p[0] === 5) v._close();
+          };
+          m.onclose = function () { if (v.open) v._close(); else giveUp(); };
+          v._ctrl(2); t1 = setTimeout(function () { if (!v.open) v._ctrl(2); }, 2500); t2 = setTimeout(function () { if (!v.open) giveUp(); }, 7000);
+        }).catch(function () { giveUp(); });
+      };
+      next();
+    }).catch(function () { if (!d.stopped) onFail(); });
+    return d;
+  }
   function peerOpts() { return window.CTN_PEER || {}; }
   function deviceName() { return IOS ? 'iPhone hoặc iPad' : /Android/.test(navigator.userAgent) ? 'điện thoại Android' : 'máy tính'; }
   function kill(p) { try { if (p) p.destroy(); } catch (e) {} }
@@ -2036,13 +2211,21 @@
     state.pair.on = true; persist(); pairOpen(0); renderPair();
     try { $('pairCard').scrollIntoView({ block: 'start' }); } catch (e) {}
   }
-  function pairStop() { kill(pair.peer); pair.peer = null; pair.conns = []; pair.status = 'off'; state.pair = null; persist(); renderPair(); }
+  function relayHostStop() { if (pair.relay) { try { pair.relay.stop(); } catch (e) {} pair.relay = null; } }
+  function relayHostEnsure() {            // đường dự phòng của máy tính: mở một lần cho mỗi mã ghép, giữ suốt lúc đang ghép
+    if (!state.pair || !state.pair.on) return relayHostStop();
+    if (pair.relay && pair.relay.code === state.pair.code && !pair.relay.stopped) return;
+    relayHostStop();
+    pair.relay = relayHost(state.pair.code, function (c) { if (state.pair && state.pair.on) hostConn(c); }, function () { renderPair(); });
+  }
+  function pairStop() { kill(pair.peer); relayHostStop(); pair.peer = null; pair.conns = []; pair.status = 'off'; state.pair = null; persist(); renderPair(); }
   /* Máy tính giữ mã ghép trên máy chủ ghép. Khi mạng chập chờn hoặc trang bị tải lại, phiên cũ có thể chưa kịp nhả mã,
      và máy chủ từ chối phiên mới ("unavailable-id"). Vì vậy mỗi lần ghép có một khoá riêng (token), lưu cùng mã ghép:
      phiên mới mang đúng khoá đó được máy chủ nhận lại mã ngay. Nếu vẫn bị từ chối (bản app cũ không có khoá, hoặc một cửa sổ khác
      đang giữ mã) thì tự thử lại khoảng 2 phút rồi mới báo lỗi. */
   function pairOpen(tries) {
-    kill(pair.peer); pair.conns = []; pair.status = 'opening'; lastSig = lastDone = '';
+    kill(pair.peer); pair.conns = pair.conns.filter(function (c) { return c._relay && c.open; }); pair.status = 'opening'; lastSig = lastDone = '';      // máy đang nối qua đường dự phòng thì giữ
+    relayHostEnsure();
     if (!state.pair.token) { state.pair.token = randCode(24).toLowerCase(); persist(); }
     var opts = {}, po = peerOpts(); Object.keys(po).forEach(function (k) { opts[k] = po[k]; }); opts.token = state.pair.token;
     var p = pair.peer = new Peer('ctn-' + state.pair.code, opts);
@@ -2203,7 +2386,7 @@
     if (code.length < 8) return toast('Mã ghép chưa đúng. Mã có 10 ký tự, hiện trên máy tính.');
     if (!CAN_PAIR) return toast('Máy này chưa ghép được: thiếu thư viện kết nối hoặc trình duyệt không hỗ trợ.');
     var go = function () {
-      kill(pair.peer); pair.peer = null; pair.conns = []; state.pair = null;
+      kill(pair.peer); relayHostStop(); pair.peer = null; pair.conns = []; state.pair = null;
       if (!state.dev) state.dev = randCode(16);
       state.remote = { code: code }; state.cls = null; state.key = null; state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbClearImgs();
@@ -2216,7 +2399,7 @@
   function linkStop() {
     var unsent = Object.keys(state.results).filter(function (k) { return !state.results[k].sent; }).length;
     var go = function () {
-      clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
+      clearTimeout(link.timer); clearTimeout(link.relayT); link.gen = (link.gen || 0) + 1; kill(link.peer); if (link.dial) { link.dial.cancel(); link.dial = null; } if (link.conn && link.conn._relay) { try { link.conn.close(); } catch (e) {} } link.peer = link.conn = null; link.status = 'off';
       state.remote = null; state.cls = null; state.key = null; state.col = null; state.tlImp = null; state.results = {}; state.pend = []; pimg = {}; fails = []; imgs = {}; lastSaved = [];
       idbClearImgs(); persist(); renderAll();
     };
@@ -2227,27 +2410,55 @@
      nohost = máy chủ ghép không thấy máy tính nào mang mã này (máy tính chưa mở app, chưa bật ghép, hoặc đã đổi mã);
      ice    = thấy máy tính nhưng hai máy không mở được đường nối trực tiếp (hai mạng khác nhau chặn nhau);
      net    = điện thoại không vào được máy chủ ghép. */
+  /* Máy chụp nối với máy tính bằng hai đường cùng lúc, đường nào thông trước thì dùng:
+     - đường trực tiếp (WebRTC) như trước nay;
+     - đường dự phòng qua máy chủ trung gian (mã hoá đầu-cuối), bắt đầu sau 4 giây nếu đường trực tiếp chưa thông,
+       hoặc bắt đầu ngay nếu lần trước phải dùng đường dự phòng.
+     Chỉ báo "không nối được" khi cả hai đường đều thất bại. */
   function linkOpen() {
-    clearTimeout(link.timer); clearTimeout(link.iceT); kill(link.peer); link.conn = null; link.status = 'connecting'; renderPair();
-    var p = link.peer = new Peer('ctn-p-' + randCode(12), peerOpts());
-    p.on('open', function () {
-      if (link.peer !== p || !state.remote) return;
-      var c = link.conn = p.connect('ctn-' + state.remote.code, { reliable: true });
-      link.iceT = setTimeout(function () { if (link.conn === c && link.status === 'connecting') linkRetry('ice'); }, 14000);
-      c.on('open', function () { if (link.conn !== c) return; clearTimeout(link.iceT); link.why = ''; link.status = 'waiting'; renderPair(); try { c.send({ t: 'hello', dev: state.dev, name: deviceName() }); } catch (e) {} });
+    clearTimeout(link.timer); clearTimeout(link.iceT); clearTimeout(link.relayT); kill(link.peer); if (link.dial) { link.dial.cancel(); link.dial = null; }
+    if (link.conn && link.conn._relay) { try { link.conn._close(); } catch (e) {} }
+    link.conn = null; link.status = 'connecting'; link.via = ''; renderPair();
+    var gen = link.gen = (link.gen || 0) + 1, rtcFail = null, relayFail = !RELAY_OK, won = false;
+    var live = function () { return link.gen === gen && !!state.remote; };
+    var bothFailed = function () { if (live() && !won && rtcFail !== null && relayFail) linkRetry(rtcFail || 'ice'); };
+    var win = function (c, via) {
+      if (!live() || won) { try { c.close(); } catch (e) {} return false; }
+      won = true; link.conn = c; link.via = via; clearTimeout(link.iceT); clearTimeout(link.relayT);
+      // Thắng bằng đường dự phòng: bỏ tham chiếu link.dial (không huỷ), vì kết nối dự phòng giờ tự giữ đường truyền của nó.
+      if (via === 'relay') { kill(link.peer); link.peer = null; link.dial = null; state.remote.viaRelay = true; } else { if (link.dial) { link.dial.cancel(); link.dial = null; } state.remote.viaRelay = false; }
+      persist(); link.why = ''; link.status = 'waiting'; renderPair();
       c.on('data', function (m) { if (link.conn === c) linkData(m); });
       c.on('close', function () { if (link.conn === c) linkRetry(); });
       c.on('error', function () { if (link.conn === c) linkRetry(); });
+      try { c.send({ t: 'hello', dev: state.dev, name: deviceName() }); } catch (e) {}
+      return true;
+    };
+    // đường dự phòng
+    if (RELAY_OK) link.relayT = setTimeout(function () {
+      if (!live() || won) return;
+      link.dial = relayDial(state.remote.code, function (c) { win(c, 'relay'); }, function () { relayFail = true; bothFailed(); });
+    }, state.remote.viaRelay ? 200 : 4000);
+    // đường trực tiếp
+    var p = link.peer = new Peer('ctn-p-' + randCode(12), peerOpts());
+    p.on('open', function () {
+      if (link.peer !== p || !live()) return;
+      var c = p.connect('ctn-' + state.remote.code, { reliable: true });
+      link.iceT = setTimeout(function () { if (live() && !won) { rtcFail = 'ice'; bothFailed(); } }, 14000);
+      c.on('open', function () { win(c, 'rtc'); });
     });
     p.on('disconnected', function () { if (link.peer === p && !p.destroyed) setTimeout(function () { try { if (link.peer === p && !p.destroyed) p.reconnect(); } catch (e) {} }, 2000); });
     p.on('error', function (e) {
-      if (link.peer !== p || link.status === 'on') return;
-      var t = e && e.type; linkRetry(t === 'peer-unavailable' ? 'nohost' : (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed' ? 'net' : ''));
+      if (link.peer !== p || !live()) return;
+      var t = e && e.type, why = t === 'peer-unavailable' ? 'nohost' : (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed' ? 'net' : '');
+      if (won) { if (link.via === 'rtc' && link.status !== 'on') linkRetry(why); return; }
+      rtcFail = why; bothFailed();
     });
   }
   function linkRetry(why) {
     if (!state.remote) return;
-    clearTimeout(link.iceT); if (why) link.why = why;
+    clearTimeout(link.iceT); clearTimeout(link.relayT); if (why) link.why = why;
+    link.gen = (link.gen || 0) + 1; if (link.dial) { link.dial.cancel(); link.dial = null; }
     link.status = 'lost'; renderPair(); renderScan(); clearTimeout(link.timer);
     link.timer = setTimeout(function () { if (state.remote) linkOpen(); }, 4000);
   }
@@ -2278,7 +2489,7 @@
       });
       persist(); renderAll();
     } else if (m.t === 'denied') {
-      clearTimeout(link.timer); kill(link.peer); link.peer = link.conn = null; link.status = 'off';
+      clearTimeout(link.timer); clearTimeout(link.relayT); link.gen = (link.gen || 0) + 1; kill(link.peer); if (link.dial) { link.dial.cancel(); link.dial = null; } if (link.conn && link.conn._relay) { try { link.conn.close(); } catch (e) {} } link.peer = link.conn = null; link.status = 'off';
       state.remote = null; persist(); renderAll(); toast('Máy tính đã từ chối ghép.', 5000);
     }
   }
@@ -2309,8 +2520,10 @@
       var code = state.pair.code, img = $('pairQr');
       if (img.getAttribute('data-code') !== code) { var q = window.qrcode(0, 'M'); q.addData(pairBase() + '#ghep=' + code); q.make(); img.src = q.createDataURL(6, 0); img.setAttribute('data-code', code); }
       $('pairCode').textContent = 'Mã ghép: ' + code.slice(0, 5) + ' ' + code.slice(5);
-      var n = pair.conns.length;
-      $('pairStatus').textContent = pair.status === 'opening' && pair.wait ? 'Đang chờ máy chủ ghép nhận lại mã (do mạng vừa chập chờn hoặc trang vừa tải lại). App tự thử lại, thường mất dưới một phút…'
+      var n = pair.conns.length, backup = !!(pair.relay && pair.relay.ready), viaB = pair.conns.filter(function (c) { return c._relay; }).length;
+      $('pairStatus').textContent = n ? 'Đã ghép ' + n + ' máy chụp' + (viaB ? ' (' + (viaB === n ? '' : viaB + ' máy ') + 'qua đường dự phòng)' : '') + '. Bài chấm xong tự hiện ở thẻ Bảng điểm.'
+        : backup && pair.status !== 'on' ? 'Sẵn sàng (đường dự phòng). Chưa có máy nào ghép.'
+        : pair.status === 'opening' && pair.wait ? 'Đang chờ máy chủ ghép nhận lại mã (do mạng vừa chập chờn hoặc trang vừa tải lại). App tự thử lại, thường mất dưới một phút…'
         : pair.status === 'opening' ? 'Đang mở kết nối…'
         : pair.status === 'error' ? (pair.err === 'unavailable-id'
             ? 'Mã ghép này đang bị một cửa sổ khác của app giữ. Đóng các cửa sổ hoặc tab khác đang mở app trên máy này, rồi bấm Dừng ghép và bật ghép lại để lấy mã mới (điện thoại bấm Ngắt ghép rồi quét mã mới).'
@@ -2320,12 +2533,12 @@
     if (rm) {
       var r = state.remote;
       $('linkInfo').textContent = state.cls ? 'Đang ghép với máy tính: ' + (r.lop ? 'lớp ' + r.lop + ' · ' : '') + 'cột ' + r.col + ' · ' + state.cls.students.length + ' học sinh' + (r.ai ? ' · tự nhận tên: bật' : '') : 'Đang ghép với máy tính bằng mã ' + r.code;
-      var st = { on: ['good', 'Đã kết nối'], connecting: ['idle', 'Đang kết nối…'], waiting: ['warn', 'Chờ máy tính bấm Cho phép'], lost: ['warn', 'Mất kết nối, đang nối lại…'] }[link.status] || ['idle', 'Chưa kết nối'];
+      var st = { on: ['good', 'Đã kết nối' + (link.via === 'relay' ? ' (đường dự phòng)' : '')], connecting: ['idle', 'Đang kết nối…'], waiting: ['warn', 'Chờ máy tính bấm Cho phép'], lost: ['warn', 'Mất kết nối, đang nối lại…'] }[link.status] || ['idle', 'Chưa kết nối'];
       $('linkPill').className = 'pill ' + st[0]; $('linkPill').textContent = st[1];
       if ($('linkWhy')) {
         var why = link.status === 'on' || link.status === 'waiting' ? '' : (link.why || ''), wt = '';
         if (why === 'nohost') wt = 'Không tìm thấy máy tính nào đang ghép bằng mã ' + r.code + '. Kiểm tra trên máy tính: app đang mở, đã nạp sổ điểm, đã chọn cột điểm, và mục "Ghép hai máy" đang bật (đang hiện mã QR). Nếu máy tính vừa chuyển sang bản khác của app (ví dụ bản chạy bằng file exe) hoặc đã bấm Dừng ghép thì mã đã đổi: bấm "Ngắt ghép" ở dưới rồi quét mã QR mới trên máy tính.';
-        else if (why === 'ice') wt = 'Đã thấy máy tính nhưng hai máy không nối được với nhau qua mạng hiện tại. Thường do điện thoại dùng 4G/5G còn máy tính dùng Wi-Fi của trường. Cách xử lý: cho điện thoại và máy tính dùng chung một Wi-Fi, hoặc bật điểm phát sóng trên điện thoại rồi cho máy tính bắt mạng đó.';
+        else if (why === 'ice') wt = 'Hai máy chưa nối được với nhau, kể cả qua đường dự phòng. Kiểm tra trên máy tính: app còn mở, đang hiện mã QR, và đã là bản v_036 trở lên (bản cũ hơn không có đường dự phòng). App đang tự thử lại. Nếu vẫn không được: bật điểm phát sóng trên điện thoại rồi cho máy tính bắt mạng đó.';
         else if (why === 'net') wt = 'Điện thoại không vào được máy chủ ghép máy. Kiểm tra mạng của điện thoại; app sẽ tự nối lại.';
         $('linkWhy').hidden = !wt; $('linkWhy').textContent = wt;
       }
