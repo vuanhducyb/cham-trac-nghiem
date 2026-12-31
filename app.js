@@ -1241,16 +1241,32 @@
     var RED = '#dc2626', R = T.R * k * 1.25, c;
     cx.save(); cx.strokeStyle = RED; cx.lineWidth = Math.max(2, 1.4 * k);
     var ring = function (x, y, dash) { cx.beginPath(); cx.arc(x * k, y * k, R, 0, 6.2832); if (cx.setLineDash) cx.setLineDash(dash ? [R * 0.55, R * 0.5] : []); cx.stroke(); if (cx.setLineDash) cx.setLineDash([]); };
+    var bad = false, filled = '';
     for (c = 0; c < 8; c++) {
-      var got = cols[c], x = T.sbdX[c];
+      var got = cols[c], x = T.sbdX[c]; filled += got >= 0 ? String(got) : '?';
       if (want) {
         var d = Number(want.charAt(c)); if (got === d) continue;
+        bad = true;
         if (got >= 0) ring(x, T.rowsTop[got], false);
         ring(x, T.rowsTop[d], true);
       } else if (got < 0) {
+        bad = true;
         if (cx.setLineDash) cx.setLineDash([4 * k, 3 * k]);
         cx.strokeRect((x - 5) * k, (T.rowsTop[0] - 7) * k, 10 * k, (T.rowsTop[9] - T.rowsTop[0] + 14) * k);
         if (cx.setLineDash) cx.setLineDash([]);
+      }
+    }
+    if (!want && !st) bad = true;                       // tô đủ 8 số nhưng không trùng em nào trong lớp
+    // Báo đỏ như ở mã đề: vòng đỏ có dấu "!" ngay phía trên khối số báo danh, kèm số học sinh đã tô và số đúng.
+    if (bad) {
+      var RED2 = '#d90429', mx = 447 * k, my = 60 * k, mr = 8 * k;
+      cx.strokeStyle = RED2; cx.fillStyle = RED2; cx.lineWidth = Math.max(2, 2.2 * k);
+      cx.beginPath(); cx.arc(mx, my, mr, 0, 6.2832); cx.stroke();
+      cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.font = '800 ' + Math.round(12 * k) + 'px Arial, Helvetica, sans-serif'; cx.fillText('!', mx, my + 0.5 * k);
+      if (k >= 0.6) {
+        var l1 = 'SBD tô: ' + (/[0-9]/.test(filled) ? filled : 'trống'), l2 = want ? 'đúng: ' + want : 'chưa rõ học sinh';
+        cx.textAlign = 'left'; cx.font = '700 ' + Math.round(7 * k) + 'px Arial, Helvetica, sans-serif'; cx.lineJoin = 'round'; cx.lineWidth = Math.max(2, 2 * k); cx.strokeStyle = '#ffffff';
+        [l1, l2].forEach(function (t, i) { var yy = (55.5 + i * 9) * k; cx.strokeText(t, 459 * k, yy, 88 * k); cx.fillText(t, 459 * k, yy, 88 * k); });
       }
     }
     cx.restore();
