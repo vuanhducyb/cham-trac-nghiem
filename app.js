@@ -1179,16 +1179,18 @@
   function loadImg(url) { if (!imgCache[url]) imgCache[url] = new Promise(function (ok, no) { var im = new Image(); im.onload = function () { ok(im); }; im.onerror = no; im.src = url; }); return imgCache[url]; }
   function drawOverlay(cx, k, res) {
     var key = keyOf(res); if (!key) return;
-    var GOOD = '#16a34a', BAD = '#dc2626', AMB = '#d97706', R = T.R * k * 1.5;
-    cx.lineWidth = Math.max(2, 1.4 * k);
+    var GOOD = '#16a34a', BAD = '#dc2626', AMB = '#d97706', KEYC = '#1d4ed8', R = T.R * k * 1.5;
+    var THIN = Math.max(2, 1.6 * k), THICK = Math.max(3, 2.8 * k);
+    cx.lineWidth = THIN;
     // Không vẽ gì đè vào trong ô: ảnh này dùng làm bằng chứng về bài làm lúc chấm, phải thấy rõ ô nào đã tô, ô nào còn trống.
-    // Vòng liền quanh ô học sinh tô (xanh: đúng, đỏ: sai); vòng xanh đứt nét quanh ô đáp án đúng mà học sinh không tô.
+    // Vòng liền quanh ô học sinh tô (xanh lá: đúng, đỏ: sai). Đáp án đúng mà học sinh không tô: vòng XANH DƯƠNG liền, nét đậm, cho dễ thấy
+    // (trước đây là vòng xanh lá đứt nét, nét mảnh, nhìn trên điện thoại gần như không thấy).
     function ring(x, y, col, dash) {
       cx.beginPath(); cx.arc(x * k, y * k, R, 0, 6.2832); cx.strokeStyle = col;
       if (cx.setLineDash) cx.setLineDash(dash ? [R * 0.55, R * 0.5] : []);
       cx.stroke(); if (cx.setLineDash) cx.setLineDash([]);
     }
-    function dot(x, y) { ring(x, y, GOOD, true); }
+    function dot(x, y) { cx.lineWidth = THICK; ring(x, y, KEYC, false); cx.lineWidth = THIN; }
     function bar(x, y) { cx.fillStyle = AMB; cx.fillRect((x - 16) * k, (y - 2.5) * k, 5 * k, 5 * k); }
     var i, j;
     for (i = 0; i < key.p1.length; i++) {
