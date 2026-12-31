@@ -751,7 +751,7 @@
       if (hit) stt = hit.stt;
       else if (sbd && !sbdOtherClass(sbd)) { var nr = nearSbd(sbd); if (nr) { stt = nr.stt; near = true; } }
     } else if (sbd && sbd.indexOf('?') < 0) { var n = parseInt(sbd, 10), s = student(n); if (s) stt = s.stt; }
-    return { stt: stt, sbd: sbd, sbdNear: near, made: read.made.text, p1: read.p1.map(function (a) { return a.ans; }),
+    return { stt: stt, sbd: sbd, sbdNear: near, sbdCols: (read.sbd.cols || []).slice(0, 8), made: read.made.text, p1: read.p1.map(function (a) { return a.ans; }),
       p2: read.p2.map(function (rows) { return rows.map(function (a) { return a.ans; }); }), p3: read.p3.map(function (a) { return a.text; }),
       flags: read.flags, tl: null, t: Date.now() };
   }
@@ -1225,6 +1225,32 @@
     var why = fixed ? 'sua' : !keyOf(res) ? 'sai' : (!read || /[^0-9]/.test(read)) ? 'thieu' : flagged ? 'mo' : '';
     return why ? { why: why, read: read, used: keyOf(res) ? madeOf(res) : '' } : null;
   }
+  /* Khối số báo danh: khoanh những chỗ tô thiếu hoặc tô sai, kiểu như phần trắc nghiệm, để nhìn ảnh là thấy ngay.
+     - Đã biết học sinh (và sổ có số báo danh): cột bỏ trống thì khoanh đỏ đứt nét vào đúng chữ số lẽ ra phải tô;
+       cột tô sai thì khoanh đỏ liền quanh ô đã tô và khoanh đỏ đứt nét vào chữ số đúng.
+     - Chưa biết học sinh: cột bỏ trống được đóng khung đỏ đứt nét cả cột.
+     Lớp không dùng số báo danh (học sinh chỉ tô số thứ tự) thì không khoanh gì. Không vẽ đè vào trong ô tô. */
+  function drawSbdMark(cx, k, res) {
+    var cols = res.sbdCols; if (!cols || cols.length !== 8 || !state.cls) return;
+    if (!state.cls.students.some(function (x) { return /^\d{8}$/.test(String(x.sbd || '')); })) return;
+    var st = student(res.stt), want = st && /^\d{8}$/.test(String(st.sbd || '')) ? String(st.sbd) : null;
+    var RED = '#dc2626', R = T.R * k * 1.25, c;
+    cx.save(); cx.strokeStyle = RED; cx.lineWidth = Math.max(2, 1.4 * k);
+    var ring = function (x, y, dash) { cx.beginPath(); cx.arc(x * k, y * k, R, 0, 6.2832); if (cx.setLineDash) cx.setLineDash(dash ? [R * 0.55, R * 0.5] : []); cx.stroke(); if (cx.setLineDash) cx.setLineDash([]); };
+    for (c = 0; c < 8; c++) {
+      var got = cols[c], x = T.sbdX[c];
+      if (want) {
+        var d = Number(want.charAt(c)); if (got === d) continue;
+        if (got >= 0) ring(x, T.rowsTop[got], false);
+        ring(x, T.rowsTop[d], true);
+      } else if (got < 0) {
+        if (cx.setLineDash) cx.setLineDash([4 * k, 3 * k]);
+        cx.strokeRect((x - 5) * k, (T.rowsTop[0] - 7) * k, 10 * k, (T.rowsTop[9] - T.rowsTop[0] + 14) * k);
+        if (cx.setLineDash) cx.setLineDash([]);
+      }
+    }
+    cx.restore();
+  }
   function drawMadeMark(cx, k, res) {
     var mi = madeIssue(res); if (!mi) return;
     var RED = '#d90429', x = 581 * k, y = 124 * k, r = 9 * k;      // lề phải, bên ngoài cột số in cạnh khối mã đề
@@ -1289,7 +1315,7 @@
     return loadImg(url).then(function (im) {
       var w = width || im.naturalWidth, h = Math.round(w * im.naturalHeight / im.naturalWidth), k = w / T.W;
       cv.width = w; cv.height = h; var cx = cv.getContext('2d');
-      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawMadeMark(cx, k, res);
+      cx.drawImage(im, 0, 0, w, h); drawOverlay(cx, k, res); drawSbdMark(cx, k, res); drawMadeMark(cx, k, res);
       var two = drawName(cx, k, res);                // trên ảnh chỉ ghi tên học sinh và điểm trong ô ĐIỂM, không còn dòng chữ ở lề trên
       if (doubt) drawDoubt(cx, k); else drawScore(cx, k, res, two);
     });
@@ -2317,6 +2343,7 @@
     (Array.isArray(x.flags) ? x.flags : []).slice(0, 200).forEach(function (f) { if (f && typeof f === 'object') r.flags.push({ part: s(f.part, 4), q: f.q | 0, sub: f.sub == null ? null : f.sub | 0, kind: s(f.kind, 8), which: f.which == null ? undefined : f.which | 0 }); });
     if (x.edited) r.edited = true;
     if (typeof x.made0 === 'string') r.made0 = s(x.made0, 8);
+    if (Array.isArray(x.sbdCols) && x.sbdCols.length === 8) r.sbdCols = x.sbdCols.map(function (v) { v = Number(v); return v >= 0 && v <= 9 ? Math.floor(v) : (v === -2 ? -2 : -1); });
     return r;
   }
   function hostConn(c) {
